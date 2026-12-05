@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url'
 import { Schema as z, defineTool } from './lib/host-runtime.js'
 import { applyEdit as hostApplyEdit, buildDiagram as hostBuildDiagram, imageElements as hostImageElements, mergeDiagram as hostMergeDiagram } from './lib/host-diagram.js'
 import { exportSceneHeadless } from './src/host/headless-export.js'
+import { commitWithRetry } from './src/host/guarded-write.js'
 import { parseMermaid } from './mermaid.js'
 
 export const name = 'excalidraw'
@@ -245,18 +246,60 @@ async function readDocument(file) {
 }
 
 /**
+ * One queue per document, so two writers inside this process never interleave:
+ * a Host-side (panel-closed) write and a browser save can arrive at once, and
+ * the second must see the first's revision rather than race it to the rename.
+ */
+const documentLocks = new Map()
+
+/**
+ * Run one writer alone for a document.
+ * @param file - absolute document path.
+ * @param run - the write to perform.
+ * @returns whatever `run` returns.
+ */
+async function withDocumentLock(file, run) {
+  const prior = documentLocks.get(file) ?? Promise.resolve()
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  const tail = prior.then(() => gate)
+  documentLocks.set(file, tail)
+  await prior
+  try {
+    return await run()
+  } finally {
+    release()
+    tail.then(() => {
+      if (documentLocks.get(file) === tail) documentLocks.delete(file)
+    })
+  }
+}
+
+/**
  * Replace a scene document atomically and report the new revision.
+ *
+ * `expectedRev` is an optimistic guard: the write only happens if the document
+ * still looks the way the caller read it. It catches a panel save that lands
+ * between a Host-side read and write, and an editor outside DSH altogether.
  * @param file - absolute document path.
  * @param scene - Excalidraw scene envelope.
+ * @param expectedRev - revision the caller based its scene on, if it read one.
  * @returns the new revision string.
  */
-async function writeDocument(file, scene) {
-  await mkdir(dirname(file), { recursive: true })
-  const temporary = `${file}.${randomUUID()}.tmp`
-  await writeFile(temporary, JSON.stringify(scene), 'utf8')
-  await rename(temporary, file)
-  const info = await stat(file)
-  return `${Math.round(info.mtimeMs)}:${info.size}`
+async function writeDocument(file, scene, expectedRev) {
+  return withDocumentLock(file, async () => {
+    if (typeof expectedRev === 'string') {
+      const current = await readDocument(file)
+      const unchanged = expectedRev === '0:0' ? current.exists === false : current.rev === expectedRev
+      if (!unchanged) throw new HttpError(409, 'the document changed on disk')
+    }
+    await mkdir(dirname(file), { recursive: true })
+    const temporary = `${file}.${randomUUID()}.tmp`
+    await writeFile(temporary, JSON.stringify(scene), 'utf8')
+    await rename(temporary, file)
+    const info = await stat(file)
+    return `${Math.round(info.mtimeMs)}:${info.size}`
+  })
 }
 
 /**
@@ -650,7 +693,9 @@ export async function apply(ctx, config) {
           })
           return
         }
-        const rev = await writeDocument(file, body.scene ?? { type: 'excalidraw', version: 2, source: 'dsh-excalidraw-canvas', elements: [] })
+        // Pass the revision this save was based on: the lock covers an in-process
+        // race, this covers a file edited outside DSH between the check and the write.
+        const rev = await writeDocument(file, body.scene ?? { type: 'excalidraw', version: 2, source: 'dsh-excalidraw-canvas', elements: [] }, current.rev)
         noteRequest('save', { name: canvas, session: body.session ?? null, status: 200, file })
         sendJson(response, 200, { name: canvas, rev })
       } catch (error) {
@@ -1005,7 +1050,35 @@ export async function apply(ctx, config) {
    * @returns canonical dispatch outcome.
    */
   const applyOnHost = async (identity, op) => {
-    const existing = await readDocument(identity.file)
+    // Read-transform-write with a retry: a panel save or an outside editor can
+    // change the file between the read and the write, and its change is merged
+    // into rather than replaced (see src/host/guarded-write.js).
+    const committed = await commitWithRetry({
+      read: () => readDocument(identity.file),
+      write: (scene, rev) => writeDocument(identity.file, scene, rev),
+      build: existing => applyOnHostOnce(identity, op, existing),
+      attempts: 2,
+    })
+    if (committed.ok === true) {
+      return { answered: true, applied: true, detail: committed.detail, background: true, attempts: committed.attempts }
+    }
+    return {
+      answered: true,
+      applied: false,
+      detail: { ...(committed.detail ?? {}), error: String(committed.error?.message ?? committed.error) },
+      background: true,
+      attempts: committed.attempts,
+    }
+  }
+
+  /**
+   * Turn the document on disk into the scene a background operation produces.
+   * @param identity - resolved canvas identity.
+   * @param op - draw / edit / images / clear operation.
+   * @param existing - the document as it was read, with its revision.
+   * @returns `{ scene, detail }`, or throws a 409 to ask for a retry.
+   */
+  const applyOnHostOnce = async (identity, op, existing) => {
     const baseScene = existing.exists && existing.scene !== null
       ? existing.scene
       : {
@@ -1060,11 +1133,10 @@ export async function apply(ctx, config) {
         elements,
         files,
       }
-      await writeDocument(identity.file, nextScene)
-      return { answered: true, applied: true, detail, background: true }
+      return { scene: nextScene, detail }
     } catch (error) {
       detail.error = String(error?.message ?? error)
-      return { answered: true, applied: false, detail, background: true }
+      throw error
     }
   }
 

@@ -6,7 +6,7 @@
  *
  * Usage: `node scripts/check-headless.mjs`
  */
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { apply } from '../index.js'
@@ -93,6 +93,62 @@ try {
   const updatedCli = afterEdit.nodes.find(n => n.id === 'cli')
   if (updatedCli?.label !== '后台子代理 / CLI') throw new Error(`edited label did not persist: ${updatedCli?.label}`)
 
+  // 3b. The retry that protects a concurrent save is tested against a store
+  //     whose revision changes *between the read and the write* — the exact
+  //     window the guard exists for. A version that only changes the file before
+  //     the call proves nothing: the Host would simply read the new file.
+  const { commitWithRetry } = await import('../src/host/guarded-write.js')
+  const racingStore = () => {
+    const state = { rev: 'r1', external: false, scene: { elements: [] }, written: [] }
+    return {
+      state,
+      read: async () => ({ rev: state.rev, scene: structuredClone(state.scene) }),
+      build: current => ({ scene: { elements: [...current.scene.elements, 'host-edit'] }, detail: { added: 1 } }),
+      write: async (scene, rev) => {
+        if (rev !== state.rev) {
+          const conflict = new Error('the document changed on disk')
+          conflict.status = 409
+          throw conflict
+        }
+        state.written.push(scene)
+        state.scene = scene
+        state.rev = `r${Number(state.rev.slice(1)) + 1}`
+      },
+    }
+  }
+
+  // The store moves the moment the Host has read: this is the race.
+  const raced = racingStore()
+  const originalRead = raced.read
+  raced.read = async () => {
+    const document = await originalRead()
+    raced.state.external = true
+    raced.state.scene = { elements: ['外部保存的元素'] }
+    raced.state.rev = 'r1-moved'
+    return document
+  }
+  const recovered = await commitWithRetry(raced)
+  if (recovered.ok !== true || recovered.attempts !== 2) {
+    throw new Error(`a revision conflict was not retried: ${JSON.stringify(recovered)}`)
+  }
+  const kept = JSON.stringify(raced.state.scene.elements)
+  if (!kept.includes('外部保存的元素') || !kept.includes('host-edit')) {
+    throw new Error(`the retry dropped one side of the race: ${kept}`)
+  }
+
+  // Negative control: with the retry switched off the same race loses the write.
+  const noRetry = racingStore()
+  const noRetryRead = noRetry.read
+  noRetry.read = async () => {
+    const document = await noRetryRead()
+    noRetry.state.rev = 'r1-moved'
+    return document
+  }
+  const refused = await commitWithRetry({ ...noRetry, attempts: 1 })
+  if (refused.ok !== false || noRetry.state.written.length !== 0) {
+    throw new Error('without the retry a 409 must leave the file untouched')
+  }
+
   // 4. Background Mermaid conversion writes a valid scene directly.
   const seqRes = await mermaid.execute({
     name: 'bg-seq',
@@ -123,10 +179,10 @@ try {
       const { writeFile } = await import('node:fs/promises')
       await writeFile(previewDest, pngBytes)
     }
-    console.log(`headless ok: draw (${elapsed}ms) + read + edit + mermaid + export PNG (${pngBytes.length}B) & SVG (${svgText.length}B)`)
+    console.log(`headless ok: draw (${elapsed}ms) + read + edit + race-retry + mermaid + export PNG (${pngBytes.length}B) & SVG (${svgText.length}B)`)
   } else {
     const docInfo = await stat(join(workspace, 'excalidraw', 'bg-arch.excalidraw'))
-    console.log(`headless ok (no Chrome installed for export): draw (${elapsed}ms, ${docInfo.size}B) + read + edit + mermaid ok`)
+    console.log(`headless ok (no Chrome installed for export): draw (${elapsed}ms, ${docInfo.size}B) + read + edit + race-retry + mermaid ok`)
   }
 } finally {
   await rm(workspace, { recursive: true, force: true })
