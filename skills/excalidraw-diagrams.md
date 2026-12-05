@@ -92,11 +92,22 @@ Colors are semantics, not decoration. The palette is fixed by the tool:
 | `gray` | evidence, annotation, a de-emphasised aside |
 | `white` | a container the reader should read through |
 
-Style is a single switch: `style: "clean"` draws crisp edges (roughness 0) for
-technical and presentation diagrams, `style: "handdrawn"` gives the sketch line
-and the handwriting typeface, and leaving it out keeps the default wobbly line
-with a neutral typeface. Opacity stays 100 — hierarchy comes from size, colour
-and spacing, never from fading.
+Style is a single switch: **default (`style: "handdrawn"` or omitted)** draws
+authentic Excalidraw sketches — gentle hand-drawn wobble (`roughness: 1`), soft
+rounded corners, harmonious pastel fills with matching colored borders, and the
+**Excalifont + Xiaolai** handwriting typeface (so both English and Chinese feel
+hand-lettered). Use `style: "clean"` (`roughness: 0`, sans-serif, crisp corners)
+**only** when the user explicitly asks for a flat/straight-line corporate style.
+Opacity stays 100 — hierarchy comes from size, colour and spacing, never from
+fading.
+
+Add a centered `title` (and an optional muted `subtitle`, e.g.
+`"过去的问题 -> 新工作流 -> 最终效果"` or `"接入层 -> 处理层 -> 存储与运维"`) so
+the whole diagram frames cleanly like a visual explainer.
+
+Edges accept an optional `color` (`yellow`, `blue`, `green`, `orange`, `red`,
+`violet`, `teal`, `gray`) to tint arrows inside a coloured section (e.g. warm
+yellow arrows connecting steps inside a `tintYellow` column).
 
 Lines as structure: a timeline is one `arrow: "none"` edge with small text
 nodes beside it; a tree is a trunk edge plus branch edges, labels free-floating.
@@ -126,34 +137,53 @@ A pasted Mermaid block belongs to `excalidraw_mermaid`, which reads `flowchart`/
 A `sequenceDiagram` (lifelines), `classDiagram`, `stateDiagram` or `mindmap` is
 refused by name — draw those by hand with `excalidraw_draw`.
 
-## Bands: when the idea is a stack of layers
+## Groups: layered bands (`TB`) and side-by-side columns (`LR`)
 
-An architecture, a swimlane or a system diagram is layers, not a flow. Pass
-`groups` instead of hand-placing boxes:
+Architecture layers, swimlanes, and 3-column explainer cards (e.g. Problem →
+Workflow → Outcome) use `groups` instead of hand-placing boxes:
 
-```json
-groups: [
-  { id: "access", label: "网络接入层", color: "tintOrange", children: ["gw", "lb", "ssl"] },
-  { id: "ingest", label: "数据接入层", color: "tintGreen", columns: 4, children: ["g1", "g2", "g3", "g4"] }
-]
-```
+- **Vertical architecture layers (`direction: "TB"`, default):**
+  ```json
+  groups: [
+    { id: "roles", label: "用户角色", color: "tintBlue", children: ["src", "biz", "analyst"] },
+    { id: "access", label: "网络接入层", color: "tintOrange", children: ["gw", "lb", "ssl", "fw"] },
+    { id: "ingest", label: "数据接入层", color: "tintGreen", columns: 4, children: ["c1", "c2", "c3", "c4"] }
+  ]
+  ```
+- **Horizontal side-by-side columns (`direction: "LR"`):**
+  ```json
+  direction: "LR",
+  title: "一键生成视频讲解图",
+  subtitle: "过去的问题 -> 新工作流 -> 最终效果",
+  groups: [
+    { id: "problem", label: "过去的问题", color: "tintRed", children: ["p1", "p2", "p3", "p_goal"] },
+    { id: "workflow", label: "现在的工作流", color: "tintYellow", children: ["w1", "w2", "w3", "w4"] },
+    { id: "result", label: "得到的效果", color: "tintGreen", children: ["r1", "r2", "r3", "r_tag"] }
+  ]
+  ```
 
-- Each band is a pale rectangle drawn **behind** its chips, sized from them, with
-  its label at the top-left. Bands stack vertically and share the widest band's
-  width, so the stack lines up; give a band `width` to pin one.
-- Chips inside a band default to **white** fill: the band supplies the tint, the
-  chip supplies the content. Set a chip's `color` only to mark something special
-  (a hot path, a queue).
-- An arrow may point at a band: `{ from: "roles", to: "access" }` lands on the
-  band's edge. Use this for "traffic enters this layer", and point at a chip when
-  the edge is specific.
-- The band and its chips share one Excalidraw group, so dragging any part of it in
-  the panel moves the whole band.
-- No nesting: a band takes chips, not other bands. Two levels of containers read
-  worse than one.
+- Available soft pastel container tints: `tintRed`, `tintYellow`, `tintGreen`,
+  `tintBlue`, `tintOrange`, `tintViolet`, `tintTeal`, `tintGray`.
+- Each container draws a rounded, hand-drawn pastel frame behind its children
+  with a **centered heading** at the top. In `TB` mode bands share the widest
+  width; in `LR` mode columns share the tallest height and default to 1 vertical
+  column of cards.
+- **Harmonious child cards:** chips inside a group without an explicit `color`
+  automatically get a clean near-white surface with **their container's matching
+  colored border** (never stark black boxes). Set a chip's `color` (e.g. `blue`,
+  `green`, `yellow`, `violet`) to highlight key steps, focal services, or a
+  compact bottom takeaway pill (`fontSize: 16`).
+- **Arrows on groups and inside columns:** an arrow `{ from: "problem", to: "workflow", label: "新方法" }`
+  lands on the container's edge with generous breathing room; arrows between
+  consecutive cards inside an `LR` column automatically expand vertical gap so
+  labels (e.g. `"Obsidian"`) stay legible.
+- The container and its chips share one Excalidraw group, so dragging any part
+  in the panel moves the whole container.
+- No nesting: a group takes chips, not other groups.
 
-Reach for `groups` when the reader is meant to accept a *layering*; reach for
-`layout: "flow"` when they are meant to follow a *path*.
+Reach for `groups` (`TB` for layers, `LR` for multi-column narratives/comparisons)
+when the reader is meant to see *structure*; reach for `layout: "flow"` when
+they are meant to follow a *branching path*.
 
 ## Composition
 
@@ -194,8 +224,10 @@ Reach for `groups` when the reader is meant to accept a *layering*; reach for
 
 1. `excalidraw_read` when the canvas may already exist.
 2. Decide the depth, and for technical work check the real names first.
-3. Plan the shape per concept, then `excalidraw_draw` — `style: "clean"` for
-   technical diagrams, nothing for a sketch.
+3. Plan the shape per concept, then `excalidraw_draw` — keep the default
+   hand-drawn style (omit `style` or pass `style: "handdrawn"`), include a clear
+   `title` (and `subtitle` when helpful), and only pass `style: "clean"` if the
+   user specifically asks for straight non-sketch lines.
 4. `excalidraw_export` to PNG and `read_image` the file. **This is mandatory**:
    JSON cannot show you a cramped diamond, an arrow through a label, or a
    lopsided composition.

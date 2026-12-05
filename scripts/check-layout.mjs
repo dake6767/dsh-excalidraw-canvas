@@ -262,7 +262,11 @@ try {
   if (heroLabel?.fontSize !== 30) throw new Error(`container label ignored fontSize: ${heroLabel?.fontSize}`)
   if (noteLabel?.fontSize !== 14) throw new Error(`text node ignored fontSize: ${noteLabel?.fontSize}`)
   const handLabel = roughScene.find(element => element.type === 'text' && element.containerId === 'hero')
-  if (handLabel?.fontFamily !== 1) throw new Error(`handdrawn kept a neutral typeface: ${handLabel?.fontFamily}`)
+  const plainLabel = plainScene.find(element => element.type === 'text' && element.containerId === 'hero')
+  const plainRect = plainScene.find(element => element.id === 'hero')
+  if (handLabel?.fontFamily !== 5) throw new Error(`handdrawn did not use Excalifont (5): ${handLabel?.fontFamily}`)
+  if (plainLabel?.fontFamily !== 5) throw new Error(`default did not use Excalifont (5): ${plainLabel?.fontFamily}`)
+  if (plainRect?.roundness?.type !== 3) throw new Error('default hand-drawn rect is not rounded')
   if (heroLabel?.fontFamily !== 2) throw new Error(`clean used the handwriting typeface: ${heroLabel?.fontFamily}`)
 
   // Every layout strategy must leave the canvas readable: no two boxes on top of
@@ -431,6 +435,52 @@ try {
   const bandArrows = banded.filter(element => element.type === 'arrow'
     && String(element.startBinding?.elementId ?? '').startsWith('group:'))
   if (bandArrows.length < 2) throw new Error(`an arrow did not bind to a band: ${bandArrows.length} of 2`)
+  const orangeChip = banded.find(element => element.id === 'b1')
+  if (orangeChip?.strokeColor === '#1e1e1e') throw new Error('grouped chip still uses harsh black stroke')
+
+  // Horizontal LR groups sit side-by-side with equal height, centered headings,
+  // centered title+subtitle, and room for internal step arrows.
+  const columnsScene = buildDiagram({
+    title: '一键生成视频讲解图',
+    subtitle: '过去的问题 -> 新工作流 -> 最终效果',
+    direction: 'LR',
+    groups: [
+      { id: 'problem', label: '过去的问题', color: 'tintRed', children: ['p1', 'p2', 'p3', 'p_goal'] },
+      { id: 'workflow', label: '现在的工作流', color: 'tintYellow', children: ['w1', 'w2', 'w3', 'w4'] },
+      { id: 'result', label: '得到的效果', color: 'tintGreen', children: ['r1', 'r2', 'r3', 'r_tag'] },
+    ],
+    nodes: [
+      { id: 'p1', label: '想做视频\n却卡在呈现' },
+      { id: 'p2', label: '只讲镜头\n不够直观' },
+      { id: 'p3', label: '屏幕打字\n太枯燥' },
+      { id: 'p_goal', label: '想要：清楚表达', color: 'yellow', fontSize: 16 },
+      { id: 'w1', label: '1. 写好文稿', color: 'blue' },
+      { id: 'w2', label: '2. 拖进 Claude', color: 'blue' },
+      { id: 'w3', label: '3. 生成讲解图', color: 'green' },
+      { id: 'w4', label: '4. 拿图录视频', color: 'green' },
+      { id: 'r1', label: '内容更直观' },
+      { id: 'r2', label: '图可继续修改' },
+      { id: 'r3', label: '分享 / 讲解 / 演示\n都能用' },
+      { id: 'r_tag', label: '表达更轻松', color: 'violet', fontSize: 16 },
+    ],
+    edges: [
+      { from: 'problem', to: 'workflow', label: '新方法' },
+      { from: 'workflow', to: 'result', label: '结果' },
+      { from: 'w1', to: 'w2', label: 'Obsidian', color: 'yellow' },
+      { from: 'w2', to: 'w3', color: 'yellow' },
+      { from: 'w3', to: 'w4', color: 'yellow' },
+    ],
+  }, 'light')
+  const colBands = ['problem', 'workflow', 'result'].map(id => columnsScene.find(el => el.id === `group:${id}`))
+  if (colBands.some(b => b === undefined)) throw new Error('LR column bands missing')
+  if (!(colBands[0].x < colBands[1].x && colBands[1].x < colBands[2].x)) throw new Error('LR column bands are not left-to-right')
+  if (new Set(colBands.map(b => Math.round(b.height))).size !== 1) throw new Error('LR column heights are not equalised')
+  const titleEl = columnsScene.find(el => String(el.id).startsWith('title:'))
+  const subtitleEl = columnsScene.find(el => String(el.id).startsWith('subtitle:'))
+  if (titleEl === undefined || subtitleEl === undefined) throw new Error('title or subtitle missing')
+  const diagramCentre = (colBands[0].x + colBands[2].x + colBands[2].width) / 2
+  if (Math.abs((titleEl.x + titleEl.width / 2) - diagramCentre) > 2) throw new Error('title is not centered over diagram')
+  if (Math.abs((subtitleEl.x + subtitleEl.width / 2) - diagramCentre) > 2) throw new Error('subtitle is not centered over diagram')
 
   // Moving a box must move its label, or the text stays where the box was.
   const moved = applyEdit(baseScene, {
@@ -451,7 +501,7 @@ try {
   console.log(`layout ok: ${values.length} nodes, ${bound.length} bound arrows, LR ok, boundary + back-edge routing ok`)
   console.log('layouts ok: tree nests and spreads, radial at radius 360, timeline in order, matrix row-major, no overlaps')
   console.log('groups ok: three bands wrap 9 chips, labels sit above them, each keeps a tint, arrows bind to the band')
-  console.log('style ok: clean is rough=0, default is rough=1, handdrawn is fontFamily 1, fontSize honoured')
+  console.log('style ok: clean is rough=0 + Helvetica, default/handdrawn is rough=1 + Excalifont(5) + rounded, LR columns & centered title/subtitle ok')
 } finally {
   await rm(workspace, { recursive: true, force: true })
 }

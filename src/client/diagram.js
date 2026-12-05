@@ -10,51 +10,96 @@
  */
 import { convertToExcalidrawElements, restoreElements } from '@excalidraw/excalidraw'
 
-/** Fill and stroke of one named accent. */
+/** Excalidraw font family IDs: 5 (Excalifont) automatically falls back to Xiaolai for CJK. */
+const FONT_HANDDRAWN = 5
+const FONT_CLEAN = 2
+
+/** Fill and stroke of one named accent, tuned for warm hand-drawn readability. */
 export const PALETTE = {
-  blue: { fill: '#a5d8ff', stroke: '#1971c2' },
-  green: { fill: '#b2f2bb', stroke: '#2f9e44' },
-  red: { fill: '#ffc9c9', stroke: '#e03131' },
-  yellow: { fill: '#ffec99', stroke: '#f08c00' },
-  violet: { fill: '#d0bfff', stroke: '#6741d9' },
-  orange: { fill: '#ffd8a8', stroke: '#e8590c' },
-  teal: { fill: '#99e9f2', stroke: '#0c8599' },
-  gray: { fill: '#e9ecef', stroke: '#868e96' },
-  white: { fill: '#ffffff', stroke: '#1e1e1e' },
-  // Pale enough that a chip drawn inside keeps its own contrast: these exist for
-  // `groups`, the labelled bands of an architecture diagram.
-  tintBlue: { fill: '#e7f5ff', stroke: '#74c0fc' },
-  tintOrange: { fill: '#fff4e6', stroke: '#ffa94d' },
-  tintGreen: { fill: '#ebfbee', stroke: '#8ce99a' },
-  tintViolet: { fill: '#f3f0ff', stroke: '#9775fa' },
-  tintGray: { fill: '#f1f3f5', stroke: '#ced4da' },
+  blue: { fill: '#e7f5ff', stroke: '#2b7cc4' },
+  green: { fill: '#d3f9d8', stroke: '#2f9e44' },
+  red: { fill: '#ffe3e3', stroke: '#c94a57' },
+  yellow: { fill: '#fff3b0', stroke: '#d99b1c' },
+  violet: { fill: '#f3d9fa', stroke: '#8f44ad' },
+  orange: { fill: '#ffe8cc', stroke: '#d96b1f' },
+  teal: { fill: '#d3f4f4', stroke: '#1c8c8c' },
+  gray: { fill: '#f1f3f5', stroke: '#6c757d' },
+  white: { fill: '#ffffff', stroke: '#495057' },
+  // Soft pastel tints for grouped bands / columns, paired with matching borders.
+  tintRed: { fill: '#fde8e8', stroke: '#c94a57' },
+  tintYellow: { fill: '#fef7d6', stroke: '#e0a82e' },
+  tintGreen: { fill: '#d6f5de', stroke: '#3da35d' },
+  tintBlue: { fill: '#e6f4ff', stroke: '#3b82c4' },
+  tintOrange: { fill: '#fff1df', stroke: '#e07a2f' },
+  tintViolet: { fill: '#f0ebff', stroke: '#7c5cbf' },
+  tintTeal: { fill: '#e0f7f6', stroke: '#2a9d8f' },
+  tintGray: { fill: '#f3f4f6', stroke: '#8c95a1' },
+}
+
+/**
+ * Default chip accent inside a tinted group when the chip sets no explicit color:
+ * near-white tinted surface with the parent band's harmonious border colour.
+ */
+const GROUP_CHIP_STYLE = {
+  tintRed: { fill: '#fffafa', stroke: '#c94a57' },
+  tintYellow: { fill: '#fffdf5', stroke: '#d99b1c' },
+  tintGreen: { fill: '#f3fcf5', stroke: '#3da35d' },
+  tintBlue: { fill: '#f7fbff', stroke: '#3b82c4' },
+  tintOrange: { fill: '#fffaf4', stroke: '#e07a2f' },
+  tintViolet: { fill: '#faf8ff', stroke: '#7c5cbf' },
+  tintTeal: { fill: '#f2fbfa', stroke: '#2a9d8f' },
+  tintGray: { fill: '#ffffff', stroke: '#6c757d' },
 }
 
 /** Gap between two nodes of one rank, and between ranks. */
 const SIBLING_GAP = 56
 const RANK_GAP = 96
-/** Ink used for edges, bare text, and labels: readable on both canvas themes. */
-const inkOf = theme => (theme === 'dark' ? '#e9ecef' : '#1e1e1e')
+/** Ink used for headings, bare text, and labels: warm charcoal on light canvas. */
+const inkOf = theme => (theme === 'dark' ? '#e9ecef' : '#2b2d30')
+/** Softer ink for subtitles and edge annotations. */
+const mutedInkOf = theme => (theme === 'dark' ? '#adb5bd' : '#7a828c')
+/** Pencil-like neutral ink for arrows without an explicit colour. */
+const arrowInkOf = theme => (theme === 'dark' ? '#ced4da' : '#495057')
 
 /**
- * Rough size of a node from its label, with CJK characters counted wider.
+ * Rough size of a node from its label, fontSize and shape, with CJK characters
+ * counted wider for Xiaolai / Excalifont metrics.
  * @param label - node text, possibly multi-line.
+ * @param fontSize - font size in scene units, default 20.
+ * @param shape - `rect`, `round`, `ellipse`, `diamond`, or `text`.
  * @returns width and height in scene pixels.
  */
-function measure(label) {
+function measure(label, fontSize = 20, shape = 'rect') {
+  const scale = (typeof fontSize === 'number' && Number.isFinite(fontSize) ? fontSize : 20) / 20
   const lines = String(label ?? '').split('\n')
   let longest = 0
   for (const line of lines) {
     let width = 0
     for (const character of line) {
-      width += character.codePointAt(0) > 0x2e80 ? 17 : 9
+      width += (character.codePointAt(0) > 0x2e80 ? 21 : 11) * scale
     }
     longest = Math.max(longest, width)
   }
-  return {
-    width: Math.min(380, Math.max(150, Math.round(longest + 56))),
-    height: Math.round(Math.max(64, 34 + lines.length * 26)),
+  const lineHeight = 28 * scale
+  if (shape === 'text') {
+    return {
+      width: Math.max(40, Math.round(longest + 14 * scale)),
+      height: Math.round(Math.max(24, lines.length * lineHeight + 6 * scale)),
+    }
   }
+  const padX = Math.round(64 * scale)
+  const padY = Math.round(28 * scale)
+  let width = Math.min(460, Math.max(Math.round(156 * Math.min(1, scale)), Math.round(longest + padX)))
+  let height = Math.round(Math.max(Math.round(54 * scale), padY + lines.length * lineHeight))
+  if (shape === 'ellipse') {
+    // Excalidraw inscribes bound text inside an ellipse (~0.707 of axes).
+    width = Math.min(480, Math.round(width * 1.32))
+    height = Math.round(height * 1.24)
+  } else if (shape === 'diamond') {
+    width = Math.min(520, Math.max(240, Math.round(width * 1.45)))
+    height = Math.max(120, Math.round(height * 1.45))
+  }
+  return { width, height }
 }
 
 /**
@@ -157,96 +202,236 @@ export function layoutNodes(spec) {
 }
 
 /**
- * Padding inside a band, the strip reserved for its label, and the space
- * between bands and between the chips inside one.
+ * Padding inside a band/column, the strip reserved for its centered heading,
+ * and the breathing room between bands, columns, and chips.
  */
-const BAND_PAD = 24
-const BAND_HEAD = 34
-const BAND_GAP = 44
-const BAND_GAP_X = 30
-const BAND_GAP_Y = 22
+const BAND_PAD = 26
+const BAND_HEAD = 40
+const BAND_GAP_TB = 88
+const BAND_GAP_LR = 112
+const BAND_GAP_X = 28
+const BAND_GAP_Y = 24
+const BAND_EDGE_GAP_Y = 54
+const BAND_LABELLED_EDGE_GAP_Y = 72
 
 /**
- * Lay out grouped bands.
+ * Lay out grouped bands (TB) or side-by-side columns (LR).
  *
- * Each group is a labelled rectangle drawn behind its children: its chips are
- * placed on a grid inside it, the band is sized from them, and the bands stack
- * vertically. Chips carry the band in `groupIds`, so the editor moves a whole
- * band when any of it is dragged; an arrow may point at `group:<id>` and lands
- * on the band's edge.
- * @param spec - `{ nodes, groups }`.
+ * Each group is a labelled tinted card drawn behind its children:
+ * - In `TB` (default), bands stack vertically and share the widest band's width,
+ *   with chips on a grid inside each band (one row by default).
+ * - In `LR`, columns sit side-by-side and share the tallest column's height,
+ *   with chips stacked vertically inside each column (`columns: 1` by default).
+ *   Consecutive chips connected by an edge automatically receive extra gap so
+ *   internal arrows and their labels have room to breathe.
+ *
+ * Chips carry the band in `groupIds`, so the editor moves a whole band when any
+ * of it is dragged; an arrow may point at `group:<id>` (or `<id>`) and lands on
+ * the band's edge.
+ * @param spec - `{ nodes, edges, groups, direction }`.
  * @returns `{ boxes, bands }`, both keyed by id.
  */
 function groupLayout(spec) {
   const nodes = spec.nodes ?? []
+  const edges = spec.edges ?? []
   const groups = spec.groups ?? []
+  const horizontal = spec.direction === 'LR'
   const byId = new Map(nodes.map(node => [node.id, node]))
+  const edgeBetween = new Map()
+  for (const edge of edges) {
+    const key = `${edge.from}\u0000${edge.to}`
+    const existing = edgeBetween.get(key)
+    if (existing === undefined || (edge.label && !existing.label)) edgeBetween.set(key, edge)
+  }
   const boxes = new Map()
   const bands = new Map()
   const owned = new Set()
-  let cursorY = 0
-  // Bands in one diagram read as a stack, so they share the widest natural width
-  // unless a caller pins one. Compute the chips and the natural band first, then
-  // widen the band and centre its chips.
   const laidOut = []
-  for (const group of groups) {
-    const kids = (group.children ?? []).map(id => byId.get(id)).filter(node => node !== undefined)
-    if (kids.length === 0) continue
-    for (const kid of kids) owned.add(kid.id)
-    const columns = Math.max(1, Math.min(group.columns ?? kids.length, 6))
-    const sizes = kids.map(kid => sizeOf(kid))
-    const columnWidths = new Array(columns).fill(0)
-    const rowHeights = []
-    kids.forEach((kid, index) => {
-      const column = index % columns
-      const row = Math.floor(index / columns)
-      columnWidths[column] = Math.max(columnWidths[column], sizes[index].width)
-      rowHeights[row] = Math.max(rowHeights[row] ?? 0, sizes[index].height)
-    })
-    const rows = Math.ceil(kids.length / columns)
-    const innerWidth = columnWidths.reduce((sum, width) => sum + width, 0) + BAND_GAP_X * (columns - 1)
-    const innerHeight = rowHeights.reduce((sum, height) => sum + height, 0) + BAND_GAP_Y * (rows - 1)
-    kids.forEach((kid, index) => {
-      const column = index % columns
-      const row = Math.floor(index / columns)
-      const x = BAND_PAD
-        + columnWidths.slice(0, column).reduce((sum, width) => sum + width + BAND_GAP_X, 0)
-        + (columnWidths[column] - sizes[index].width) / 2
-      const y = cursorY + BAND_HEAD + BAND_PAD
-        + rowHeights.slice(0, row).reduce((sum, height) => sum + height + BAND_GAP_Y, 0)
-        + (rowHeights[row] - sizes[index].height) / 2
-      boxes.set(kid.id, { x, y, width: sizes[index].width, height: sizes[index].height })
-    })
-    const bandHeight = BAND_HEAD + innerHeight + BAND_PAD * 2
-    laidOut.push({ group, kids, innerWidth, y: cursorY, height: bandHeight })
-    bands.set(`group:${group.id}`, { x: 0, y: cursorY, width: innerWidth + BAND_PAD * 2, height: bandHeight })
-    cursorY += bandHeight + BAND_GAP
-  }
-  const pinnedWidth = groups.map(group => group.width).find(width => typeof width === 'number' && Number.isFinite(width))
-  const sharedWidth = pinnedWidth ?? laidOut.reduce((widest, entry) => Math.max(widest, entry.innerWidth), 0) + BAND_PAD * 2
-  for (const entry of laidOut) {
-    const band = bands.get(`group:${entry.group.id}`)
-    const width = typeof entry.group.width === 'number' && Number.isFinite(entry.group.width)
-      ? entry.group.width
-      : sharedWidth
-    band.width = width
-    // Centre the chips inside the widened band.
-    const slack = (width - (entry.innerWidth + BAND_PAD * 2)) / 2
-    if (slack > 0) {
-      for (const kid of entry.kids) {
-        const box = boxes.get(kid.id)
-        if (box !== undefined) box.x += slack
+
+  if (horizontal) {
+    // Side-by-side column cards (e.g. Problem -> Workflow -> Outcome).
+    let cursorX = 0
+    for (const group of groups) {
+      const kids = (group.children ?? []).map(id => byId.get(id)).filter(node => node !== undefined)
+      if (kids.length === 0) continue
+      for (const kid of kids) owned.add(kid.id)
+      const columns = Math.max(1, Math.min(group.columns ?? 1, 6))
+      const rawSizes = kids.map(kid => sizeOf(kid))
+      const columnWidths = new Array(columns).fill(0)
+      const rowHeights = []
+      kids.forEach((kid, index) => {
+        const column = index % columns
+        const row = Math.floor(index / columns)
+        columnWidths[column] = Math.max(columnWidths[column], rawSizes[index].width)
+        rowHeights[row] = Math.max(rowHeights[row] ?? 0, rawSizes[index].height)
+      })
+      if (columns === 1) {
+        const headingWidth = measure(group.label ?? '', 21, 'text').width + 32
+        columnWidths[0] = Math.max(columnWidths[0], headingWidth, 240)
+      }
+      // Uniform width for regular cards in a single-column stack; compact highlight
+      // pills (explicit width or smaller fontSize) keep their own width and centre.
+      const sizes = kids.map((kid, index) => {
+        const base = rawSizes[index]
+        const isCompactPill = typeof kid.width === 'number'
+          || (typeof kid.fontSize === 'number' && kid.fontSize <= 16)
+          || kid.shape === 'ellipse'
+          || kid.shape === 'diamond'
+          || kid.shape === 'text'
+        if (columns === 1 && !isCompactPill) {
+          return { width: columnWidths[0], height: base.height }
+        }
+        return base
+      })
+      const rows = Math.ceil(kids.length / columns)
+      const rowGaps = []
+      for (let row = 0; row < rows - 1; row += 1) {
+        let gap = BAND_GAP_Y
+        for (let col = 0; col < columns; col += 1) {
+          const upper = kids[row * columns + col]
+          const lower = kids[(row + 1) * columns + col]
+          if (upper === undefined || lower === undefined) continue
+          const link = edgeBetween.get(`${upper.id}\u0000${lower.id}`) ?? edgeBetween.get(`${lower.id}\u0000${upper.id}`)
+          if (link !== undefined) {
+            gap = Math.max(gap, link.label ? BAND_LABELLED_EDGE_GAP_Y : BAND_EDGE_GAP_Y)
+          }
+        }
+        rowGaps.push(gap)
+      }
+      const innerWidth = columnWidths.reduce((sum, width) => sum + width, 0) + BAND_GAP_X * (columns - 1)
+      const innerHeight = rowHeights.reduce((sum, height) => sum + height, 0)
+        + rowGaps.reduce((sum, gap) => sum + gap, 0)
+      const bandWidth = typeof group.width === 'number' && Number.isFinite(group.width)
+        ? group.width
+        : innerWidth + BAND_PAD * 2
+      const bandHeight = BAND_HEAD + innerHeight + BAND_PAD * 2
+      const slackX = Math.max(0, (bandWidth - (innerWidth + BAND_PAD * 2)) / 2)
+      const rowTops = []
+      let yAcc = BAND_HEAD + BAND_PAD
+      for (let row = 0; row < rows; row += 1) {
+        rowTops.push(yAcc)
+        yAcc += rowHeights[row] + (rowGaps[row] ?? 0)
+      }
+      kids.forEach((kid, index) => {
+        const column = index % columns
+        const row = Math.floor(index / columns)
+        const x = cursorX + BAND_PAD + slackX
+          + columnWidths.slice(0, column).reduce((sum, width) => sum + width + BAND_GAP_X, 0)
+          + (columnWidths[column] - sizes[index].width) / 2
+        const y = rowTops[row] + (rowHeights[row] - sizes[index].height) / 2
+        boxes.set(kid.id, { x, y, width: sizes[index].width, height: sizes[index].height })
+      })
+      laidOut.push({ group, kids, columns, rows, rowGaps, innerWidth, innerHeight, x: cursorX, width: bandWidth, height: bandHeight })
+      bands.set(`group:${group.id}`, { x: cursorX, y: 0, width: bandWidth, height: bandHeight })
+      cursorX += bandWidth + BAND_GAP_LR
+    }
+    // Equalise column heights so side-by-side cards form a clean visual frame,
+    // and gently distribute extra vertical breathing room across multi-row columns.
+    const sharedHeight = laidOut.reduce((tallest, entry) => Math.max(tallest, entry.height), 0)
+    for (const entry of laidOut) {
+      const band = bands.get(`group:${entry.group.id}`)
+      const extra = sharedHeight - entry.height
+      band.height = sharedHeight
+      if (extra > 0 && entry.rows > 1) {
+        const perGap = Math.min(44, extra / (entry.rows - 1))
+        const used = perGap * (entry.rows - 1)
+        const topOffset = (extra - used) / 2
+        entry.kids.forEach((kid, index) => {
+          const row = Math.floor(index / entry.columns)
+          const box = boxes.get(kid.id)
+          if (box !== undefined) box.y += topOffset + row * perGap
+        })
+      } else if (extra > 0) {
+        for (const kid of entry.kids) {
+          const box = boxes.get(kid.id)
+          if (box !== undefined) box.y += extra / 2
+        }
       }
     }
+    // Nodes the groups do not mention still belong on the canvas below the columns.
+    let looseX = 0
+    for (const node of nodes) {
+      if (owned.has(node.id)) continue
+      const size = sizeOf(node)
+      boxes.set(node.id, { x: looseX, y: sharedHeight + BAND_GAP_TB, width: size.width, height: size.height })
+      looseX += size.width + BAND_GAP_X
+    }
+  } else {
+    // Vertical stacked bands (architecture layers).
+    let cursorY = 0
+    for (const group of groups) {
+      const kids = (group.children ?? []).map(id => byId.get(id)).filter(node => node !== undefined)
+      if (kids.length === 0) continue
+      for (const kid of kids) owned.add(kid.id)
+      const columns = Math.max(1, Math.min(group.columns ?? kids.length, 6))
+      const rawSizes = kids.map(kid => sizeOf(kid))
+      // Equalise regular rect/round chip widths within a multi-chip band so rows
+      // read as a crisp grid rather than ragged boxes.
+      const regularWidths = kids
+        .map((kid, i) => (kid.width === undefined && (kid.shape ?? 'rect') !== 'ellipse' && kid.shape !== 'diamond' && kid.shape !== 'text' ? rawSizes[i].width : 0))
+        .filter(w => w > 0)
+      const uniformChipWidth = regularWidths.length > 1 ? Math.max(...regularWidths) : 0
+      const sizes = kids.map((kid, i) => {
+        const base = rawSizes[i]
+        if (uniformChipWidth > 0 && kid.width === undefined && (kid.shape ?? 'rect') !== 'ellipse' && kid.shape !== 'diamond' && kid.shape !== 'text') {
+          return { width: uniformChipWidth, height: base.height }
+        }
+        return base
+      })
+      const columnWidths = new Array(columns).fill(0)
+      const rowHeights = []
+      kids.forEach((kid, index) => {
+        const column = index % columns
+        const row = Math.floor(index / columns)
+        columnWidths[column] = Math.max(columnWidths[column], sizes[index].width)
+        rowHeights[row] = Math.max(rowHeights[row] ?? 0, sizes[index].height)
+      })
+      const rows = Math.ceil(kids.length / columns)
+      const innerWidth = columnWidths.reduce((sum, width) => sum + width, 0) + BAND_GAP_X * (columns - 1)
+      const innerHeight = rowHeights.reduce((sum, height) => sum + height, 0) + BAND_GAP_Y * (rows - 1)
+      kids.forEach((kid, index) => {
+        const column = index % columns
+        const row = Math.floor(index / columns)
+        const x = BAND_PAD
+          + columnWidths.slice(0, column).reduce((sum, width) => sum + width + BAND_GAP_X, 0)
+          + (columnWidths[column] - sizes[index].width) / 2
+        const y = cursorY + BAND_HEAD + BAND_PAD
+          + rowHeights.slice(0, row).reduce((sum, height) => sum + height + BAND_GAP_Y, 0)
+          + (rowHeights[row] - sizes[index].height) / 2
+        boxes.set(kid.id, { x, y, width: sizes[index].width, height: sizes[index].height })
+      })
+      const bandHeight = BAND_HEAD + innerHeight + BAND_PAD * 2
+      laidOut.push({ group, kids, innerWidth, y: cursorY, height: bandHeight })
+      bands.set(`group:${group.id}`, { x: 0, y: cursorY, width: innerWidth + BAND_PAD * 2, height: bandHeight })
+      cursorY += bandHeight + BAND_GAP_TB
+    }
+    const pinnedWidth = groups.map(group => group.width).find(width => typeof width === 'number' && Number.isFinite(width))
+    const sharedWidth = pinnedWidth ?? laidOut.reduce((widest, entry) => Math.max(widest, entry.innerWidth), 0) + BAND_PAD * 2
+    for (const entry of laidOut) {
+      const band = bands.get(`group:${entry.group.id}`)
+      const width = typeof entry.group.width === 'number' && Number.isFinite(entry.group.width)
+        ? entry.group.width
+        : sharedWidth
+      band.width = width
+      // Centre the chips inside the widened band.
+      const slack = (width - (entry.innerWidth + BAND_PAD * 2)) / 2
+      if (slack > 0) {
+        for (const kid of entry.kids) {
+          const box = boxes.get(kid.id)
+          if (box !== undefined) box.x += slack
+        }
+      }
+    }
+    // Nodes the groups do not mention still belong on the canvas.
+    let looseX = 0
+    for (const node of nodes) {
+      if (owned.has(node.id)) continue
+      const size = sizeOf(node)
+      boxes.set(node.id, { x: looseX, y: cursorY + BAND_HEAD, width: size.width, height: size.height })
+      looseX += size.width + BAND_GAP_X
+    }
   }
-  // Nodes the groups do not mention still belong on the canvas.
-  let looseX = 0
-  for (const node of nodes) {
-    if (owned.has(node.id)) continue
-    const size = sizeOf(node)
-    boxes.set(node.id, { x: looseX, y: cursorY + BAND_HEAD, width: size.width, height: size.height })
-    looseX += size.width + BAND_GAP_X
-  }
+
   // An explicit position on a chip overrides its cell but does not resize its
   // band: the band is the frame the author asked for.
   for (const node of nodes) {
@@ -272,28 +457,37 @@ function groupLayout(spec) {
       }
     }
   }
+  // Normalise the whole grouped diagram so its top-left starts at (0, 0).
+  let minX = Infinity
+  let minY = Infinity
   for (const box of bands.values()) {
-    // A band in the gutter would be clipped: start the whole diagram at 0,0.
+    minX = Math.min(minX, box.x)
+    minY = Math.min(minY, box.y)
+  }
+  for (const box of boxes.values()) {
+    minX = Math.min(minX, box.x)
+    minY = Math.min(minY, box.y)
+  }
+  if (Number.isFinite(minX) && (minX !== 0 || minY !== 0)) {
     for (const inner of boxes.values()) {
-      inner.x -= box.x
-      inner.y -= box.y
+      inner.x -= minX
+      inner.y -= minY
     }
     for (const other of bands.values()) {
-      other.x -= box.x
-      other.y -= box.y
+      other.x -= minX
+      other.y -= minY
     }
-    break
   }
   return { boxes, bands }
 }
 
 /**
- * Size a node: an explicit width/height wins, otherwise the label decides.
+ * Size a node: an explicit width/height wins, otherwise the label, fontSize and shape decide.
  * @param node - spec node.
  * @returns `{ width, height }`.
  */
 function sizeOf(node) {
-  const size = measure(node.label)
+  const size = measure(node.label, node.fontSize ?? 20, node.shape ?? 'rect')
   return { width: node.width ?? size.width, height: node.height ?? size.height }
 }
 
@@ -335,9 +529,9 @@ function flowLayout(spec) {
     let cross = 0
     let depth = 0
     for (const node of members) {
-      const size = measure(node.label)
-      const width = node.width ?? size.width
-      const height = node.height ?? size.height
+      const size = sizeOf(node)
+      const width = size.width
+      const height = size.height
       if (vertical) {
         boxes.set(node.id, { x: cross, y: cursor, width, height })
         cross += width + SIBLING_GAP
@@ -776,18 +970,27 @@ function crossings(boxes, axis, at, from, to, skip) {
  * @param taken - ids already used in the scene; colliding new nodes are suffixed.
  * @returns Excalidraw skeletons.
  */
-function skeletonsOf(spec, theme, offset, taken) {
+function buildSkeletons(spec, theme, offset, taken) {
   const grouped = (spec.groups ?? []).length > 0 ? groupLayout(spec) : null
   const boxes = grouped === null ? new Map(layoutNodes(spec)) : new Map(grouped.boxes)
   const bandBoxes = grouped === null ? new Map() : grouped.bands
   for (const [id, box] of bandBoxes) boxes.set(id, box)
-  // Which band a chip belongs to, so every member can share one Excalidraw group.
+  // Which band a chip belongs to, and that band's palette tint so default chips
+  // inherit harmonious borders instead of stark black outlines.
   const ownerOf = new Map()
+  const groupTintOf = new Map()
   for (const group of spec.groups ?? []) {
-    for (const id of group.children ?? []) ownerOf.set(id, `group:${group.id}`)
+    const groupId = `group:${group.id}`
+    groupTintOf.set(groupId, group.color ?? 'tintGray')
+    for (const id of group.children ?? []) ownerOf.set(id, groupId)
   }
+  const isClean = spec.style === 'clean'
+  const fontFamily = isClean ? FONT_CLEAN : FONT_HANDDRAWN
+  const roughness = isClean ? 0 : 1
   const { ranks, back } = ranksOf(spec.nodes ?? [], spec.edges ?? [])
   const ink = inkOf(theme)
+  const mutedInk = mutedInkOf(theme)
+  const arrowInk = arrowInkOf(theme)
   // Animation is a hint for excalidraw-animate, carried in customData: the
   // title first, then one wave per rank, then the arrows that connect them.
   const animate = spec.animate === undefined || spec.animate === false
@@ -802,6 +1005,7 @@ function skeletonsOf(spec, theme, offset, taken) {
     }
   const orderOf = (rank, phase) => (animate === null ? undefined : { order: phase + rank, duration: animate.duration })
   const skeletons = []
+  const centerTargets = new Map()
   const usedIds = new Set(taken)
   const shapes = new Map()
   const idMap = new Map()
@@ -842,11 +1046,13 @@ function skeletonsOf(spec, theme, offset, taken) {
     shapes.set(`group:${group.id}`, 'rect')
     const tint = PALETTE[group.color] ?? PALETTE.tintGray
     const groupId = `group:${group.id}`
+    const bandX = sceneCoord(`group:${group.id}`, 'x', band.x)
+    const bandY = sceneCoord(`group:${group.id}`, 'y', band.y)
     skeletons.push({
       id,
       type: 'rectangle',
-      x: sceneCoord(`group:${group.id}`, 'x', band.x),
-      y: sceneCoord(`group:${group.id}`, 'y', band.y),
+      x: bandX,
+      y: bandY,
       width: band.width,
       height: band.height,
       strokeColor: tint.stroke,
@@ -854,22 +1060,27 @@ function skeletonsOf(spec, theme, offset, taken) {
       fillStyle: 'solid',
       strokeWidth: 2,
       strokeStyle: 'solid',
-      roughness: spec.style === 'clean' ? 0 : 1,
+      roughness,
       groupIds: [groupId],
       boundElements: [],
       roundness: { type: 3 },
     })
     if (group.label !== undefined && group.label !== '') {
+      const labelId = uniqueId(`${groupId}:label`)
+      const est = measure(group.label, 21, 'text')
+      const midX = bandX + band.width / 2
+      centerTargets.set(labelId, midX)
       skeletons.push({
-        id: uniqueId(`${groupId}:label`),
+        id: labelId,
         type: 'text',
-        x: sceneCoord(`group:${group.id}`, 'x', band.x) + 16,
-        y: sceneCoord(`group:${group.id}`, 'y', band.y) + 10,
+        x: midX - est.width / 2,
+        y: bandY + 16,
         strokeColor: ink,
         text: group.label,
-        fontSize: 15,
-        fontFamily: 2,
-        textAlign: 'left',
+        fontSize: 21,
+        fontFamily,
+        roughness,
+        textAlign: 'center',
         verticalAlign: 'top',
         groupIds: [groupId],
         boundElements: [],
@@ -883,7 +1094,11 @@ function skeletonsOf(spec, theme, offset, taken) {
     idMap.set(node.id, id)
     const shape = node.shape ?? 'rect'
     shapes.set(node.id, shape)
-    const accent = PALETTE[node.color] ?? (ownerOf.has(node.id) ? PALETTE.white : PALETTE.gray)
+    const parentTint = ownerOf.has(node.id) ? groupTintOf.get(ownerOf.get(node.id)) : undefined
+    const defaultAccent = parentTint !== undefined
+      ? (GROUP_CHIP_STYLE[parentTint] ?? PALETTE.white)
+      : PALETTE.gray
+    const accent = PALETTE[node.color] ?? defaultAccent
     const base = {
       id,
       x: sceneCoord(node.id, 'x', box.x),
@@ -894,41 +1109,45 @@ function skeletonsOf(spec, theme, offset, taken) {
       ...(animate === null ? {} : { customData: { animate: orderOf(ranks.get(node.id) ?? 0, 2) } }),
       ...(ownerOf.has(node.id) ? { groupIds: [ownerOf.get(node.id)] } : {}),
       strokeWidth: shape === 'text' ? 1 : 2,
-      // 'clean' is the modern idiom: crisp edges. Anything else keeps the
-      // hand-drawn wobble, which is the default a panel user already knows.
-      roughness: spec.style === 'clean' ? 0 : 1,
+      roughness,
       opacity: 100,
     }
-    const fontFamily = spec.style === 'handdrawn' ? 1 : 2
     const fontSize = node.fontSize ?? 20
     if (shape === 'text') {
       skeletons.push({ ...base, type: 'text', text: node.label, fontSize, fontFamily, strokeColor: ink })
       continue
     }
     const type = shape === 'ellipse' ? 'ellipse' : shape === 'diamond' ? 'diamond' : 'rectangle'
+    const roundness = type === 'rectangle' && (!isClean || shape === 'round')
+      ? { type: 3 }
+      : type === 'diamond' && !isClean
+        ? { type: 2 }
+        : undefined
     skeletons.push({
       ...base,
       type,
       width: box.width,
       height: box.height,
-      ...(shape === 'round' ? { roundness: { type: 3 } } : {}),
-      label: { text: node.label, strokeColor: '#1e1e1e', fontSize, fontFamily },
+      ...(roundness === undefined ? {} : { roundness }),
+      label: { text: node.label, strokeColor: '#2b2d30', fontSize, fontFamily },
     })
   }
   // A back edge runs outside everything, not merely outside its own endpoints.
   let contentMinX = Number.POSITIVE_INFINITY
   let contentMinY = Number.POSITIVE_INFINITY
-  let contentMaxX = 0
-  let contentMaxY = 0
-  for (const box of boxes.values()) {
-    contentMinX = Math.min(contentMinX, box.x + offset.x)
-    contentMinY = Math.min(contentMinY, box.y + offset.y)
-    contentMaxX = Math.max(contentMaxX, box.x + box.width + offset.x)
-    contentMaxY = Math.max(contentMaxY, box.y + box.height + offset.y)
+  let contentMaxX = Number.NEGATIVE_INFINITY
+  let contentMaxY = Number.NEGATIVE_INFINITY
+  for (const [id, box] of boxes) {
+    const x = sceneCoord(id, 'x', box.x)
+    const y = sceneCoord(id, 'y', box.y)
+    contentMinX = Math.min(contentMinX, x)
+    contentMinY = Math.min(contentMinY, y)
+    contentMaxX = Math.max(contentMaxX, x + box.width)
+    contentMaxY = Math.max(contentMaxY, y + box.height)
   }
   const sceneBoxes = new Map([...boxes.entries()].filter(([id]) => !String(id).startsWith('group:')).map(([id, box]) => [id, {
-    x: box.x + offset.x,
-    y: box.y + offset.y,
+    x: sceneCoord(id, 'x', box.x),
+    y: sceneCoord(id, 'y', box.y),
     width: box.width,
     height: box.height,
   }]))
@@ -944,15 +1163,19 @@ function skeletonsOf(spec, theme, offset, taken) {
     const to = idMap.get(targetOf(edge.to)) ?? edge.to
     const startBox = sceneBox(targetOf(edge.from))
     const endBox = sceneBox(targetOf(edge.to))
+    const edgeColor = edge.color !== undefined && PALETTE[edge.color] !== undefined
+      ? PALETTE[edge.color].stroke
+      : arrowInk
     const skeleton = {
       id: uniqueId(`edge:${edge.from}->${edge.to}`),
       type: 'arrow',
       x: startBox?.x ?? offset.x,
       y: startBox?.y ?? offset.y,
-      strokeColor: ink,
+      strokeColor: edgeColor,
       strokeWidth: 2,
       strokeStyle: edge.dashed === true ? 'dashed' : 'solid',
-      roughness: spec.style === 'clean' ? 0 : 1,
+      roughness,
+      ...(isClean ? {} : { roundness: { type: 2 } }),
       ...(animate === null ? {} : { customData: { animate: orderOf(0, 3 + animate.lastRank) } }),
       start: { id: from },
       end: { id: to },
@@ -1027,59 +1250,105 @@ function skeletonsOf(spec, theme, offset, taken) {
         skeleton.points = [[0, 0], [to.x - from.x, to.y - from.y]]
       }
     }
-    if (edge.label) skeleton.label = { text: edge.label, strokeColor: ink, fontSize: 16, fontFamily: 2 }
+    if (edge.label) skeleton.label = { text: edge.label, strokeColor: mutedInk, fontSize: 15, fontFamily }
     skeletons.push(skeleton)
   }
-  return skeletons
+  return {
+    skeletons,
+    centerTargets,
+    contentBounds: { minX: contentMinX, minY: contentMinY, maxX: contentMaxX, maxY: contentMaxY },
+  }
 }
 
 /**
- * Convert skeletons and repair bindings, keeping supplied ids.
+ * Convert skeletons, repair bindings, and horizontally re-centre headings whose
+ * exact widths were just measured by Excalidraw.
  * @param skeletons - Excalidraw skeletons.
+ * @param centerTargets - map of element id -> desired horizontal centre X.
  * @returns live elements.
  */
-function materialize(skeletons) {
+function materialize(skeletons, centerTargets = null) {
   if (skeletons.length === 0) return []
   const converted = convertToExcalidrawElements(skeletons, { regenerateIds: false })
-  return restoreElements(converted, null, { repairBindings: true, refreshDimensions: true })
+  const restored = restoreElements(converted, null, { repairBindings: true, refreshDimensions: true })
+  if (centerTargets === null || centerTargets.size === 0) return restored
+  return restored.map((element) => {
+    const targetX = centerTargets.get(element.id)
+    if (targetX === undefined || !Number.isFinite(element.width)) return element
+    return { ...element, x: targetX - element.width / 2 }
+  })
 }
 
 /**
  * Build a whole canvas from a spec.
- * @param spec - `{ nodes, edges, direction, title }`.
+ * @param spec - `{ nodes, edges, direction, title, subtitle }`.
  * @param theme - canvas theme.
  * @returns the new element list.
  */
 export function buildDiagram(spec, theme) {
-  const skeletons = skeletonsOf({ ...spec, direction: spec.direction ?? 'TB' }, theme, { x: 0, y: 0 }, new Set())
-  const styled = spec.title
-    ? [{
-      id: `title:${Date.now()}`,
+  const { skeletons, centerTargets, contentBounds } = buildSkeletons(
+    { ...spec, direction: spec.direction ?? 'TB' },
+    theme,
+    { x: 0, y: 0 },
+    new Set(),
+  )
+  const isClean = spec.style === 'clean'
+  const fontFamily = isClean ? FONT_CLEAN : FONT_HANDDRAWN
+  const roughness = isClean ? 0 : 1
+  const midX = Number.isFinite(contentBounds.minX) ? (contentBounds.minX + contentBounds.maxX) / 2 : 0
+  const topY = Number.isFinite(contentBounds.minY) ? contentBounds.minY : 0
+  const headers = []
+  const animateHeader = spec.animate === undefined || spec.animate === false
+    ? {}
+    : {
+      customData: {
+        animate: {
+          order: 1,
+          duration: Math.max(50, Math.round(
+            typeof spec.animate === 'object' && spec.animate !== null
+              ? spec.animate.duration ?? spec.animateDuration ?? 500
+              : spec.animateDuration ?? 500,
+          )),
+        },
+      },
+    }
+  if (spec.title) {
+    const titleId = `title:${Date.now()}`
+    const est = measure(spec.title, 34, 'text')
+    centerTargets.set(titleId, midX)
+    headers.push({
+      id: titleId,
       type: 'text',
       text: spec.title,
-      x: 0,
-      y: -72,
-      fontSize: 28,
-      fontFamily: spec.style === 'handdrawn' ? 1 : 2,
-      roughness: spec.style === 'clean' ? 0 : 1,
-      ...(spec.animate === undefined || spec.animate === false
-        ? {}
-        : {
-          customData: {
-            animate: {
-              order: 1,
-              duration: Math.max(50, Math.round(
-                typeof spec.animate === 'object' && spec.animate !== null
-                  ? spec.animate.duration ?? spec.animateDuration ?? 500
-                  : spec.animateDuration ?? 500,
-              )),
-            },
-          },
-        }),
+      x: midX - est.width / 2,
+      y: topY - (spec.subtitle ? 108 : 76),
+      fontSize: 34,
+      fontFamily,
+      roughness,
+      textAlign: 'center',
+      ...animateHeader,
       strokeColor: inkOf(theme),
-    }, ...skeletons]
-    : skeletons
-  return materialize(styled)
+    })
+  }
+  if (spec.subtitle) {
+    const subtitleId = `subtitle:${Date.now()}`
+    const est = measure(spec.subtitle, 17, 'text')
+    centerTargets.set(subtitleId, midX)
+    headers.push({
+      id: subtitleId,
+      type: 'text',
+      text: spec.subtitle,
+      x: midX - est.width / 2,
+      y: topY - 52,
+      fontSize: 17,
+      fontFamily,
+      roughness,
+      textAlign: 'center',
+      ...animateHeader,
+      strokeColor: mutedInkOf(theme),
+    })
+  }
+  return materialize([...headers, ...skeletons], centerTargets)
 }
 
 /**
@@ -1093,9 +1362,12 @@ export function mergeDiagram(elements, spec, theme) {
   const taken = new Set(elements.filter(element => !element.isDeleted).map(element => element.id))
   const bounds = boundsOf(elements)
   const offset = bounds === null ? { x: 0, y: 0 } : { x: bounds.maxX + 160, y: bounds.minY }
-  const skeletons = skeletonsOf(spec, theme, offset, taken)
+  const { skeletons, centerTargets } = buildSkeletons(spec, theme, offset, taken)
   if (skeletons.length === 0) return elements
-  return restoreElements([...elements, ...materialize(skeletons)], null, { repairBindings: true, refreshDimensions: true })
+  return restoreElements([...elements, ...materialize(skeletons, centerTargets)], null, {
+    repairBindings: true,
+    refreshDimensions: true,
+  })
 }
 
 /**
@@ -1180,9 +1452,9 @@ export function applyEdit(elements, op, theme) {
       roundness: element.roundness ?? undefined,
       label: {
         text: label,
-        strokeColor: '#1e1e1e',
+        strokeColor: '#2b2d30',
         fontSize: edit.fontSize ?? existingLabel?.fontSize ?? 20,
-        fontFamily: existingLabel?.fontFamily ?? 2,
+        fontFamily: existingLabel?.fontFamily ?? FONT_HANDDRAWN,
       },
     }])
     removed.add(element.id)
@@ -1236,12 +1508,15 @@ export function applyEdit(elements, op, theme) {
   if (addedNodes.length > 0 || localEdges.length > 0) {
     const bounds = boundsOf(kept)
     const offset = bounds === null ? { x: 0, y: 0 } : { x: bounds.maxX + 160, y: bounds.minY }
-    extra.push(...materialize(skeletonsOf(
-      { nodes: addedNodes, edges: localEdges, direction: 'TB', style: op.style },
+    const existingShapes = kept.filter(element => element.type === 'rectangle' || element.type === 'ellipse' || element.type === 'diamond')
+    const inferredStyle = op.style ?? (existingShapes.length > 0 && existingShapes.every(element => element.roughness === 0) ? 'clean' : 'handdrawn')
+    const built = buildSkeletons(
+      { nodes: addedNodes, edges: localEdges, direction: 'TB', style: inferredStyle },
       theme,
       offset,
       taken,
-    )))
+    )
+    extra.push(...materialize(built.skeletons, built.centerTargets))
   }
   detail.removed = [...removed].filter(id => !rebuilt.has(id) && !rebuiltLabels.has(id)).length
   detail.added = (op.addNodes ?? []).length + (op.addEdges ?? []).length
@@ -1274,7 +1549,8 @@ export function applyEdit(elements, op, theme) {
  */
 function attachCrossEdges(elements, edges, theme) {
   if (edges.length === 0) return { elements, attached: 0 }
-  const ink = inkOf(theme)
+  const arrowInk = arrowInkOf(theme)
+  const mutedInk = mutedInkOf(theme)
   const byId = new Map(elements.map(element => [element.id, element]))
   const boxOf = (id) => {
     const element = byId.get(id)
@@ -1300,22 +1576,28 @@ function attachCrossEdges(elements, edges, theme) {
     taken.add(id)
     const from = boundaryPoint(startBox, centreOf(endBox), shapeOf(edge.from))
     const to = boundaryPoint(endBox, centreOf(startBox), shapeOf(edge.to))
+    const roughness = byId.get(edge.from)?.roughness ?? 1
+    const fontFamily = roughness === 0 ? FONT_CLEAN : FONT_HANDDRAWN
+    const strokeColor = edge.color !== undefined && PALETTE[edge.color] !== undefined
+      ? PALETTE[edge.color].stroke
+      : arrowInk
     const skeleton = {
       id,
       type: 'arrow',
       x: from.x,
       y: from.y,
-      strokeColor: ink,
+      strokeColor,
       strokeWidth: 2,
       strokeStyle: edge.dashed === true ? 'dashed' : 'solid',
-      roughness: byId.get(edge.from)?.roughness ?? 1,
+      roughness,
+      ...(roughness > 0 ? { roundness: { type: 2 } } : {}),
       start: { id: edge.from },
       end: { id: edge.to },
       startArrowhead: edge.arrow === 'both' ? 'arrow' : null,
       endArrowhead: edge.arrow === 'none' ? null : 'arrow',
       points: [[0, 0], [to.x - from.x, to.y - from.y]],
     }
-    if (edge.label !== undefined) skeleton.label = { text: edge.label, strokeColor: ink, fontSize: 16, fontFamily: 2 }
+    if (edge.label !== undefined) skeleton.label = { text: edge.label, strokeColor: mutedInk, fontSize: 15, fontFamily }
     skeletons.push(skeleton)
     // Record the binding on both ends, the way a hand-drawn arrow would.
     for (const endpoint of [edge.from, edge.to]) {

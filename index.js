@@ -39,7 +39,8 @@ const FONT_DIR = join(PACKAGE_DIR, 'assets', 'fonts')
 const NAME_PATTERN = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,63}$/u
 const SHAPES = ['rect', 'round', 'ellipse', 'diamond', 'text']
 const COLORS = ['blue', 'green', 'red', 'yellow', 'violet', 'orange', 'teal', 'gray', 'white',
-  'tintBlue', 'tintOrange', 'tintGreen', 'tintViolet', 'tintGray']
+  'tintRed', 'tintYellow', 'tintGreen', 'tintBlue', 'tintOrange', 'tintViolet', 'tintTeal', 'tintGray']
+const EDGE_COLORS = ['blue', 'green', 'red', 'yellow', 'violet', 'orange', 'teal', 'gray']
 const MAX_BODY_BYTES = 32 * 1024 * 1024
 
 /** A failure that carries the HTTP status the route answers with. */
@@ -752,6 +753,7 @@ export async function apply(ctx, config) {
       label: { type: 'string', description: 'Text on the edge.' },
       dashed: { type: 'boolean', description: 'Draw the edge dashed.' },
       arrow: { type: 'string', enum: ['end', 'both', 'none'], description: 'Arrowheads; defaults to end.' },
+      color: { type: 'string', enum: EDGE_COLORS, description: 'Optional accent colour for the arrow stroke (e.g. yellow for workflow steps).' },
     },
   }
 
@@ -1012,15 +1014,16 @@ export async function apply(ctx, config) {
       + 'width 320 and height 150; label branch arrows "是"/"否"; leave x/y out so the layout decides.',
     parameters: {
       name: { type: 'string', required: true, description: 'Canvas name, for example "checkout-architecture".' },
-      title: { type: 'string', description: 'Optional heading drawn above the diagram.' },
-      direction: { type: 'string', enum: ['TB', 'LR'], description: 'Flow direction: TB top-to-bottom (default) or LR left-to-right.' },
+      title: { type: 'string', description: 'Optional centered heading drawn above the diagram.' },
+      subtitle: { type: 'string', description: 'Optional muted subtitle centered below the title (e.g. "过去的问题 -> 新工作流 -> 最终效果").' },
+      direction: { type: 'string', enum: ['TB', 'LR'], description: 'Flow or group direction: TB top-to-bottom (default, stacked bands) or LR left-to-right (side-by-side columns).' },
       mode: { type: 'string', enum: ['replace', 'merge'], description: 'replace clears the canvas first (default); merge keeps existing content.' },
       style: {
         type: 'string',
-        enum: ['clean', 'handdrawn'],
-        description: 'clean draws crisp edges (roughness 0), for technical or presentation diagrams; handdrawn '
-          + 'keeps the wobbly sketch line and the handwriting typeface. Default keeps the hand-drawn line with a '
-          + 'neutral typeface. A node or edge may override nothing else about style.',
+        enum: ['handdrawn', 'clean'],
+        description: 'handdrawn (default) uses Excalidraw sketch lines (roughness 1), rounded cards, and the '
+          + 'Excalifont + Xiaolai handwriting typeface for warm, approachable diagrams. Use clean (roughness 0, '
+          + 'sans-serif, sharp corners) only when the user explicitly asks for a crisp straight-line diagram.',
       },
       layout: {
         type: 'string',
@@ -1036,39 +1039,38 @@ export async function apply(ctx, config) {
       },
       groups: {
         type: 'array',
-        description: 'Labelled bands that hold nodes, for an architecture or swimlane diagram: each band is a '
-          + 'tinted rectangle drawn behind its chips, its chips are laid out on a grid inside it, and the bands stack '
-          + 'vertically. The band and its chips share one Excalidraw group, so dragging any of them in the editor moves '
-          + 'the whole band. An arrow may point at "group:<id>" to land on the band itself. Nodes in a band do not need '
-          + 'x/y; give a band x/y only to place the whole band by hand.',
+        description: 'Labelled tinted containers that hold nodes: with direction "TB" (default) bands stack vertically '
+          + 'for layered architectures; with direction "LR" columns sit side-by-side of equal height for stage/comparison '
+          + 'cards (e.g. Problem -> Workflow -> Result). Chips without an explicit color inherit a soft near-white fill '
+          + 'with their container\'s border accent. The container and its chips share one Excalidraw group. An arrow may '
+          + 'point at "<id>" or "group:<id>" to land on the container edge.',
         items: {
           type: 'object',
           additionalProperties: false,
           properties: {
-            id: { type: 'string', required: true, description: 'Band id, referenced as "group:<id>" by arrows.' },
-            label: { type: 'string', description: 'Heading shown at the top-left of the band.' },
+            id: { type: 'string', required: true, description: 'Group id, referenced as "<id>" or "group:<id>" by arrows.' },
+            label: { type: 'string', description: 'Centered heading shown at the top of the container.' },
             children: {
               type: 'array',
               required: true,
               items: { type: 'string' },
-              description: 'Node ids inside the band, in reading order.',
+              description: 'Node ids inside the container, in reading order.',
             },
             columns: {
               type: 'integer',
-              description: 'Chips per row inside the band; defaults to one row.',
+              description: 'Chips per row inside the container; defaults to one row in TB mode and 1 column in LR mode.',
             },
             width: {
               type: 'number',
-              description: 'Explicit band width. Without one, every band in the diagram takes the widest band\'s '
-                + 'width, so the stack lines up.',
+              description: 'Explicit container width. In TB mode, every band shares the widest band\'s width unless pinned.',
             },
             color: {
               type: 'string',
-              enum: ['tintBlue', 'tintOrange', 'tintGreen', 'tintViolet', 'tintGray'],
-              description: 'Pale fill of the band; defaults to tintGray.',
+              enum: ['tintRed', 'tintYellow', 'tintGreen', 'tintBlue', 'tintOrange', 'tintViolet', 'tintTeal', 'tintGray'],
+              description: 'Soft pastel fill and border of the container; defaults to tintGray.',
             },
-            x: { type: 'number', description: 'Explicit band x in scene coordinates.' },
-            y: { type: 'number', description: 'Explicit band y in scene coordinates.' },
+            x: { type: 'number', description: 'Explicit container x in scene coordinates.' },
+            y: { type: 'number', description: 'Explicit container y in scene coordinates.' },
           },
         },
       },
@@ -1118,6 +1120,7 @@ export async function apply(ctx, config) {
         animate: args.animate === true,
         ...(args.animateDuration === undefined ? {} : { animateDuration: args.animateDuration }),
         title: args.title ?? null,
+        subtitle: args.subtitle ?? null,
         nodes: args.nodes,
         edges: args.edges ?? [],
       }, config.applyTimeoutMs, exec?.agent?.session?.id)
@@ -1156,8 +1159,8 @@ export async function apply(ctx, config) {
       columns: { type: 'integer', description: 'Grid width when layout is "matrix".' },
       style: {
         type: 'string',
-        enum: ['clean', 'handdrawn'],
-        description: 'Line style; clean suits a technical diagram pasted from documentation.',
+        enum: ['handdrawn', 'clean'],
+        description: 'Line style; handdrawn (default) gives the Excalidraw sketch look, clean uses straight lines.',
       },
       mode: {
         type: 'string',

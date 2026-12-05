@@ -1382,6 +1382,9 @@ function selectionElements(all, ids) {
     return {
       elements: scene.elements ?? [],
       appState: {
+        currentItemFontFamily: 5,
+        currentItemRoughness: 1,
+        currentItemRoundness: 'round',
         ...(scene.appState ?? {}),
         // A document that carries a background keeps it; a new one follows the theme.
         viewBackgroundColor: typeof scene.appState?.viewBackgroundColor === 'string'
