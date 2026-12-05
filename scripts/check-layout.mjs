@@ -243,7 +243,92 @@ try {
   if (handLabel?.fontFamily !== 1) throw new Error(`handdrawn kept a neutral typeface: ${handLabel?.fontFamily}`)
   if (heroLabel?.fontFamily !== 2) throw new Error(`clean used the handwriting typeface: ${heroLabel?.fontFamily}`)
 
+  // Every layout strategy must leave the canvas readable: no two boxes on top of
+  // each other, and the shape the strategy promises.
+  const overlapOf = (layoutSpec) => {
+    const map = layoutNodes(layoutSpec)
+    const list = [...map.entries()].map(([id, box]) => ({ id, ...box }))
+    const hits = []
+    for (let i = 0; i < list.length; i += 1) {
+      for (let j = i + 1; j < list.length; j += 1) {
+        const a = list[i]
+        const b = list[j]
+        if (a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height) {
+          hits.push(`${a.id}/${b.id}`)
+        }
+      }
+    }
+    return { map, list, hits }
+  }
+  const forest = {
+    direction: 'TB',
+    nodes: [
+      { id: 'root', label: 'root' },
+      { id: 'a', label: 'a' },
+      { id: 'b', label: 'b' },
+      { id: 'a1', label: 'a1' },
+      { id: 'a2', label: 'a2' },
+      { id: 'b1', label: 'b1 with a much longer label' },
+    ],
+    edges: [
+      { from: 'root', to: 'a' }, { from: 'root', to: 'b' },
+      { from: 'a', to: 'a1' }, { from: 'a', to: 'a2' }, { from: 'b', to: 'b1' },
+    ],
+  }
+  const tree = overlapOf({ ...forest, layout: 'tree' })
+  if (tree.hits.length > 0) throw new Error(`tree layout overlapped: ${tree.hits.join(', ')}`)
+  const y = id => tree.map.get(id).y
+  if (!(y('root') < y('a') && y('a') < y('a1'))) throw new Error('tree layout did not nest by depth')
+  if (tree.map.get('a1').x === tree.map.get('a2').x) throw new Error('tree siblings were stacked on one x')
+
+  const radial = overlapOf({ ...forest, layout: 'radial' })
+  if (radial.hits.length > 0) throw new Error(`radial layout overlapped: ${radial.hits.join(', ')}`)
+  const root = radial.map.get('root')
+  const rootCentre = { x: root.x + root.width / 2, y: root.y + root.height / 2 }
+  for (const id of ['a', 'b']) {
+    const box = radial.map.get(id)
+    const distance = Math.hypot(box.x + box.width / 2 - rootCentre.x, box.y + box.height / 2 - rootCentre.y)
+    if (Math.abs(distance - 360) > 2) throw new Error(`radial child ${id} sits ${distance.toFixed(0)} from the centre, expected 360`)
+  }
+
+  const line = overlapOf({
+    direction: 'LR',
+    layout: 'timeline',
+    nodes: [{ id: 'p1', label: 'phase 1' }, { id: 'p2', label: 'phase 2' }, { id: 'p3', label: 'phase 3' }],
+    edges: [],
+  })
+  if (line.hits.length > 0) throw new Error('timeline overlapped')
+  const xs = ['p1', 'p2', 'p3'].map(id => line.map.get(id).x)
+  if (!(xs[0] < xs[1] && xs[1] < xs[2])) throw new Error('timeline is not in reading order')
+  if (new Set(['p1', 'p2', 'p3'].map(id => line.map.get(id).y)).size !== 1) throw new Error('timeline rows differ')
+
+  const grid = overlapOf({
+    layout: 'matrix',
+    columns: 2,
+    nodes: [
+      { id: 'm1', label: 'one' }, { id: 'm2', label: 'two with a long label' },
+      { id: 'm3', label: 'three' }, { id: 'm4', label: 'four' },
+    ],
+    edges: [],
+  })
+  if (grid.hits.length > 0) throw new Error(`matrix overlapped: ${grid.hits.join(', ')}`)
+  if (!(grid.map.get('m1').y === grid.map.get('m2').y && grid.map.get('m3').y > grid.map.get('m1').y)) {
+    throw new Error('matrix is not row-major')
+  }
+
+  // A collision the author created on purpose is still a collision.
+  const pinnedApart = layoutNodes({
+    layout: 'matrix',
+    nodes: [
+      { id: 'left', label: 'left', x: 0, y: 0 },
+      { id: 'right', label: 'right', x: 5, y: 0 },
+    ],
+    edges: [],
+  })
+  if (pinnedApart.get('left').x !== 0) throw new Error('pinned node moved during collision settling')
+
   console.log(`layout ok: ${values.length} nodes, ${bound.length} bound arrows, LR ok, boundary + back-edge routing ok`)
+  console.log('layouts ok: tree nests and spreads, radial at radius 360, timeline in order, matrix row-major, no overlaps')
   console.log('style ok: clean is rough=0, default is rough=1, handdrawn is fontFamily 1, fontSize honoured')
 } finally {
   await rm(workspace, { recursive: true, force: true })

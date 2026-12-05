@@ -15,6 +15,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Schema as z, defineTool } from './lib/host-runtime.js'
+import { parseMermaid } from './mermaid.js'
 
 export const name = 'excalidraw'
 export const inject = ['tools', 'webServer']
@@ -706,12 +707,13 @@ export async function apply(ctx, config) {
     owner.effect(() => skills.register({
       name: 'excalidraw-diagrams',
       description: 'Author Excalidraw diagrams in the DSH canvas panel with the excalidraw_* tools: diagrams '
-        + 'that argue instead of labelling boxes, evidence over placeholders, container discipline, '
-        + 'shape-meaning mapping, clean vs hand-drawn style, edge-attached arrows, screenshot rows, and the '
-        + 'draw/export/inspect loop.',
-      whenToUse: 'The user asks to draw, sketch, diagram, or update a flow, architecture, sequence, concept, or '
-        + 'mind map in the Excalidraw canvas panel, refers to an existing canvas, or asks to arrange screenshots '
-        + 'or images on the canvas.',
+        + 'that argue instead of labelling boxes, evidence over placeholders, container discipline, five layouts '
+        + '(flow, tree, radial, timeline, matrix), pasting a Mermaid flowchart, clean vs hand-drawn style, '
+        + 'edge-attached arrows, screenshot rows, and the draw/export/inspect loop.',
+      whenToUse: 'The user asks to draw, sketch, diagram, or update a flow, architecture, sequence, concept, '
+        + 'mind map, org chart, timeline or comparison grid in the Excalidraw canvas panel, pastes a Mermaid '
+        + 'diagram to visualize, refers to an existing canvas, or asks to arrange screenshots or images on the '
+        + 'canvas.',
       source: 'runtime',
       content,
     }), 'dsh-excalidraw-canvas: diagram skill')
@@ -1019,6 +1021,27 @@ export async function apply(ctx, config) {
           + 'keeps the wobbly sketch line and the handwriting typeface. Default keeps the hand-drawn line with a '
           + 'neutral typeface. A node or edge may override nothing else about style.',
       },
+      layout: {
+        type: 'string',
+        enum: ['flow', 'tree', 'radial', 'timeline', 'matrix'],
+        description: 'How to place the nodes. flow (default) ranks them along the arrows, for a process. tree is a '
+          + 'tidy hierarchy: org charts, file trees, taxonomy. radial puts the first node at the centre with the '
+          + 'rest on rings, for a mind map. timeline lines them up in reading order, for phases or a sequence. '
+          + 'matrix is a grid, for a comparison with no arrows between the cells.',
+      },
+      columns: {
+        type: 'integer',
+        description: 'Grid width for layout "matrix"; defaults to the square root of the node count.',
+      },
+      animate: {
+        type: 'boolean',
+        description: 'Write excalidraw-animate order metadata: title first, then one wave per rank, then the '
+          + 'arrows. The canvas itself does not play it; it is for exporting through excalidraw-animate.',
+      },
+      animateDuration: {
+        type: 'integer',
+        description: 'Milliseconds each animated element takes to appear; default 500.',
+      },
       nodes: { type: 'array', required: true, description: 'Boxes to draw.', items: nodeShape },
       edges: { type: 'array', description: 'Arrows between node ids.', items: edgeShape },
     },
@@ -1045,6 +1068,10 @@ export async function apply(ctx, config) {
         mode: args.mode ?? 'replace',
         direction: args.direction ?? 'TB',
         style: args.style ?? null,
+        layout: args.layout ?? 'flow',
+        ...(args.columns === undefined ? {} : { columns: args.columns }),
+        animate: args.animate === true,
+        ...(args.animateDuration === undefined ? {} : { animateDuration: args.animateDuration }),
         title: args.title ?? null,
         nodes: args.nodes,
         edges: args.edges ?? [],
@@ -1058,6 +1085,76 @@ export async function apply(ctx, config) {
       })
     },
   })), 'dsh-excalidraw-canvas: draw tool')
+
+  ctx.effect(() => ctx.tools.register(defineTool({
+    name: 'excalidraw_mermaid',
+    description:
+      'Draw a Mermaid flowchart on the canvas. Paste the block as the user gave it: `flowchart LR` / `graph TD`, '
+      + 'nodes with labels and shapes ([] (()) {}), edges -->, ---, -.->, and |edge labels| are read. The parsing '
+      + 'happens on the Host, so an unsupported diagram type comes back as an error instead of a half-drawn canvas. '
+      + 'sequenceDiagram, classDiagram, stateDiagram, mindmap and the rest are refused — draw those with '
+      + 'excalidraw_draw instead. Use `layout` to override how the parsed nodes are placed.',
+    parameters: {
+      name: { type: 'string', required: true, description: 'Canvas name without the extension.' },
+      mermaid: { type: 'string', required: true, description: 'The Mermaid source, code fences allowed.' },
+      title: { type: 'string', description: 'Optional heading above the diagram.' },
+      direction: {
+        type: 'string',
+        enum: ['TB', 'LR'],
+        description: 'Override the direction written in the Mermaid header.',
+      },
+      layout: {
+        type: 'string',
+        enum: ['flow', 'tree', 'radial', 'timeline', 'matrix'],
+        description: 'Placement strategy; flow (default) follows the Mermaid arrows.',
+      },
+      columns: { type: 'integer', description: 'Grid width when layout is "matrix".' },
+      style: {
+        type: 'string',
+        enum: ['clean', 'handdrawn'],
+        description: 'Line style; clean suits a technical diagram pasted from documentation.',
+      },
+      mode: {
+        type: 'string',
+        enum: ['replace', 'merge'],
+        description: 'replace clears the canvas first (default); merge adds beside what is drawn.',
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          applied: { type: 'boolean', required: true },
+          summary: { type: 'string', required: true },
+        },
+      },
+      render: (_args, value) => [{ type: 'text', text: value.summary }],
+    },
+    async execute(args, exec) {
+      const parsed = parseMermaid(args.mermaid)
+      const { name: canvas } = resolveTarget(ctx, config, { name: args.name, session: exec?.agent?.session?.id })
+      const outcome = await dispatch(canvas, {
+        kind: 'draw',
+        mode: args.mode ?? 'replace',
+        direction: args.direction ?? parsed.direction,
+        style: args.style ?? null,
+        layout: args.layout ?? 'flow',
+        ...(args.columns === undefined ? {} : { columns: args.columns }),
+        animate: false,
+        title: args.title ?? null,
+        nodes: parsed.nodes,
+        edges: parsed.edges,
+      }, config.applyTimeoutMs, exec?.agent?.session?.id)
+      const nodes = outcome?.detail?.nodes ?? parsed.nodes.length
+      const arrows = outcome?.detail?.arrows ?? parsed.edges.length
+      return describeOutcome(outcome, canvas, {
+        done: `Read ${nodes} nodes and ${arrows} arrows from Mermaid onto canvas "${canvas}".`,
+        failed: 'The open Excalidraw panel refused the operation',
+        queued: `Queued the Mermaid diagram for canvas "${canvas}"; it is drawn as soon as the panel is open.`,
+      })
+    },
+  })), 'dsh-excalidraw-canvas: mermaid tool')
 
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'excalidraw_edit',

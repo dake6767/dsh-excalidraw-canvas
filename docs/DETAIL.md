@@ -87,6 +87,32 @@ you drag shapes and retype labels by hand, and each side sees the other's work.
 - **Two-way editing.** Manual edits autosave about half a second after you stop.
   An agent operation is applied to the live editor and saved the same way.
 
+## Layouts
+
+`excalidraw_draw` and `excalidraw_mermaid` take `layout`: `flow` (the layered
+pass every earlier canvas used), `tree` (parent centred over its children,
+siblings in a row), `radial` (first node at the centre, each level on a ring,
+`sectors` shared out by subtree size), `timeline` (one line in reading order) and
+`matrix` (a grid, `columns` wide). `settleOverlaps` runs after every strategy and
+nudges overlapping boxes apart, leaving nodes that carry explicit `x`/`y` alone;
+those coordinates are applied last because they are absolute scene coordinates.
+
+## Mermaid input
+
+`mermaid.js` at the package root is a dependency-free reader for
+`flowchart`/`graph`. `excalidraw_mermaid` parses on the Host and dispatches the
+same `draw` operation, so a refused diagram type never reaches the browser.
+Shapes: `[]` rect, `()` round, `(())` ellipse, `{}` diamond, `[(db)]` rect in the
+teal store colour. Links: `-->` arrow, `---` no arrowhead, `-.->` dashed.
+Unsupported types are refused by name.
+
+## Animation
+
+`animate: true` writes `customData.animate = { order, duration }`: the title is
+order 1, each rank is a wave from 2, and the arrows land after the last rank. The
+panel does not play it; it exists for excalidraw-animate. Bound label text
+elements carry no order of their own — they appear with their container.
+
 ## Style and typography
 
 `excalidraw_draw` accepts `style: "clean"` (roughness 0, for technical and

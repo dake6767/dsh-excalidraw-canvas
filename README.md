@@ -9,6 +9,8 @@ conversation, or in the right panel's Files tree — opens it here.
 ```
 you:  "draw a checkout architecture: web → auth → orders, orders → events → worker"
 agent: excalidraw_draw(...)  →  the panel opens and draws it
+you:  [pastes a mermaid flowchart]
+agent: excalidraw_mermaid(...)  →  parsed on the Host, then drawn
 you:  drag a box, retype a label                       → autosaved
 agent: excalidraw_read("checkout")  →  sees your manual edit
 agent: excalidraw_add_images([shot-1.png, shot-2.png])  →  a row, equal gaps
@@ -71,7 +73,8 @@ profile's own `cordis.patch.yml` can override its config, for example
 
 | Path | Role |
 |---|---|
-| `index.js` | Host half: canvas storage, operation queue, HTTP routes, five agent tools |
+| `index.js` | Host half: canvas storage, operation queue, HTTP routes, six agent tools |
+| `mermaid.js` | The Mermaid reader `excalidraw_mermaid` parses with (no DOM, no dependencies) |
 | `src/client/` | Browser half: the panel, tab-type registration, scene building |
 | `lib/client.js` | Built browser bundle (`scripts/build.mjs`) |
 | `lib/host-runtime.js` | Vendored `defineTool` + config schema (`scripts/build-host.mjs`) |
@@ -124,7 +127,10 @@ skill, so any agent drawing here gets it.
 `excalidraw_draw` takes `style: "clean"` for crisp edges (technical and
 presentation diagrams) or `"handdrawn"` for the sketch line and the handwriting
 typeface; nodes take `fontSize`, so a hero label can be 30 and an annotation 14
-without adding boxes. Arrows attach to shape edges, a cycle routes around the
+without adding boxes. `layout` picks the placement — `flow` (arrows, default),
+`tree` (org charts), `radial` (mind maps), `timeline` (phases), `matrix`
+(comparison grids with `columns`) — and overlapping boxes are pushed apart before
+the diagram is drawn, while explicit `x`/`y` always win. Arrows attach to shape edges, a cycle routes around the
 outside, and a retry reads best as a terminal node whose label states the action.
 
 The method is adapted from the community skill
@@ -133,12 +139,23 @@ The method is adapted from the community skill
 layout ideas for the roadmap come from
 [axtonliu/axton-obsidian-visual-skills](https://github.com/axtonliu/axton-obsidian-visual-skills) (MIT).
 
+## Mermaid input
+
+`excalidraw_mermaid` takes a pasted block and draws it: `flowchart`/`graph` with
+`[]` `()` `(())` `{}` `[(db)]` shapes, `-->` `---` `-.->` links, and `|edge
+label|`. Parsing happens on the Host, so an unsupported diagram type comes back
+as an error naming what it found — `sequenceDiagram`, `classDiagram`,
+`stateDiagram` and `mindmap` need lifelines or constructs this canvas does not
+draw, and are refused rather than mangled. No Mermaid renderer is bundled: that
+would add ~3.4 MiB for a syntax this reader handles in a few hundred lines.
+
 ## Limits
 
 - Nothing is applied in the background; exports need the panel open.
 - PNG exports render at 2x by default (the panel button and `excalidraw_export`);
   pass `scale: 1–4` for a different multiplier. A 1x PNG is one pixel per scene
   unit, which is why a hand drawing can look soft.
-- Mermaid paste is not bundled (saves ~3.4 MiB); the dialog reports it.
+- Mermaid support is a reader, not the language: no subgraph containers,
+  `classDef` styling, sequence/class/state diagrams.
 - Conflicts are reported, not merged.
 - The package ships Excalidraw's fonts (~16 MB, 209 Xiaolai shards for CJK handwriting): a 14.8 MB tarball buys offline rendering with no network call at draw time.

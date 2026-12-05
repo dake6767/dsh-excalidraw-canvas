@@ -120,10 +120,64 @@ function ranksOf(nodes, edges) {
 
 /**
  * Place nodes in rank order and return their boxes.
- * @param spec - `{ nodes, edges, direction }`.
+ *
+ * `layout` picks the strategy: `flow` is the layered pass (the default),
+ * `tree` a tidy hierarchy, `radial` a mind-map around the first node,
+ * `timeline` a single line, `matrix` a grid. Whatever the strategy, explicit
+ * `x`/`y` are applied last, because they are absolute scene coordinates.
+ * @param spec - `{ nodes, edges, direction, layout, columns }`.
  * @returns node id to `{ x, y, width, height }`, already normalised to the origin.
  */
 export function layoutNodes(spec) {
+  const layout = spec.layout ?? 'flow'
+  const boxes = layout === 'tree' ? treeLayout(spec)
+    : layout === 'radial' ? radialLayout(spec)
+      : layout === 'timeline' ? lineLayout(spec)
+        : layout === 'matrix' ? matrixLayout(spec)
+          : flowLayout(spec)
+  settleOverlaps(boxes, spec)
+  for (const node of spec.nodes ?? []) {
+    const placedX = typeof node.x === 'number' && Number.isFinite(node.x) ? node.x : undefined
+    const placedY = typeof node.y === 'number' && Number.isFinite(node.y) ? node.y : undefined
+    if (placedX === undefined && placedY === undefined) continue
+    const box = boxes.get(node.id)
+    if (box === undefined) continue
+    if (placedX !== undefined) box.x = placedX
+    if (placedY !== undefined) box.y = placedY
+  }
+  return boxes
+}
+
+/**
+ * Size a node: an explicit width/height wins, otherwise the label decides.
+ * @param node - spec node.
+ * @returns `{ width, height }`.
+ */
+function sizeOf(node) {
+  const size = measure(node.label)
+  return { width: node.width ?? size.width, height: node.height ?? size.height }
+}
+
+/**
+ * Move every box so the diagram starts at the origin.
+ * @param boxes - id to box map, mutated.
+ */
+function normalise(boxes) {
+  let minX = Infinity
+  let minY = Infinity
+  for (const box of boxes.values()) {
+    minX = Math.min(minX, box.x)
+    minY = Math.min(minY, box.y)
+  }
+  if (!Number.isFinite(minX)) return
+  for (const box of boxes.values()) {
+    box.x -= minX
+    box.y -= minY
+  }
+}
+
+/** The layered pass every earlier canvas was drawn with. */
+function flowLayout(spec) {
   const nodes = spec.nodes ?? []
   const edges = spec.edges ?? []
   const { ranks } = ranksOf(nodes, edges)
@@ -180,25 +234,288 @@ export function layoutNodes(spec) {
     minX = Math.min(minX, box.x)
     minY = Math.min(minY, box.y)
   }
-  if (!Number.isFinite(minX)) return boxes
-  for (const box of boxes.values()) {
-    box.x -= minX
-    box.y -= minY
-  }
-  // Explicit coordinates are absolute scene coordinates, so they are applied
-  // AFTER the automatic pass: the normalisation above exists only to start an
-  // auto-laid diagram at the origin, and it must not drag a hand-placed node
-  // along with it.
-  for (const node of nodes) {
-    const placedX = typeof node.x === 'number' && Number.isFinite(node.x) ? node.x : undefined
-    const placedY = typeof node.y === 'number' && Number.isFinite(node.y) ? node.y : undefined
-    if (placedX === undefined && placedY === undefined) continue
-    const box = boxes.get(node.id)
-    if (box === undefined) continue
-    if (placedX !== undefined) box.x = placedX
-    if (placedY !== undefined) box.y = placedY
-  }
+  normalise(boxes)
   return boxes
+}
+
+/**
+ * Children of each node, in declaration order, without cycles.
+ * @param nodes - spec nodes.
+ * @param edges - spec edges.
+ * @returns id to child ids.
+ */
+function treeOf(nodes, edges) {
+  const known = new Set(nodes.map(node => node.id))
+  const children = new Map(nodes.map(node => [node.id, []]))
+  const seenChild = new Set()
+  for (const edge of edges) {
+    if (!known.has(edge.from) || !known.has(edge.to) || edge.from === edge.to) continue
+    const key = `${edge.from}\u0000${edge.to}`
+    if (seenChild.has(key)) continue
+    seenChild.add(key)
+    children.get(edge.from).push(edge.to)
+  }
+  // A node reachable from two parents belongs to the first one only.
+  const claimed = new Set()
+  for (const [parent, kids] of children) {
+    const kept = kids.filter((child) => {
+      if (claimed.has(child)) return false
+      claimed.add(child)
+      return true
+    })
+    children.set(parent, kept)
+  }
+  return children
+}
+
+/**
+ * Roots of the forest: nodes no edge points at, or the first node when every
+ * node has an ancestor (a cycle).
+ * @param nodes - spec nodes.
+ * @param edges - spec edges.
+ * @returns the root ids, in declaration order.
+ */
+function rootsOf(nodes, edges) {
+  const known = new Set(nodes.map(node => node.id))
+  const targeted = new Set(edges.filter(edge => known.has(edge.from) && known.has(edge.to)).map(edge => edge.to))
+  const roots = nodes.filter(node => !targeted.has(node.id)).map(node => node.id)
+  return roots.length > 0 ? roots : nodes.slice(0, 1).map(node => node.id)
+}
+
+/**
+ * Tidy hierarchy: siblings in a row, a parent centred over its children, and
+ * every disconnected subtree stacked as its own tree.
+ * @param spec - the diagram spec.
+ * @returns the boxes.
+ */
+function treeLayout(spec) {
+  const nodes = spec.nodes ?? []
+  const byId = new Map(nodes.map(node => [node.id, node]))
+  const children = treeOf(nodes, spec.edges ?? [])
+  const vertical = spec.direction !== 'LR'
+  const boxes = new Map()
+  // Depth first, assigning each subtree a span on the cross axis.
+  const span = new Map()
+  const measureSpan = (id, guard) => {
+    if (span.has(id)) return span.get(id)
+    if (guard.has(id)) return 0
+    guard.add(id)
+    const node = byId.get(id)
+    const size = node === undefined ? { width: 0, height: 0 } : sizeOf(node)
+    const own = vertical ? size.width : size.height
+    const kids = children.get(id) ?? []
+    const total = kids.length === 0
+      ? own
+      : kids.reduce((sum, kid, index) => sum + measureSpan(kid, guard) + (index === 0 ? 0 : SIBLING_GAP), 0)
+    const value = Math.max(own, total)
+    span.set(id, value)
+    return value
+  }
+  const depthSize = []
+  const place = (id, depth, offset) => {
+    const node = byId.get(id)
+    if (node === undefined) return
+    const size = sizeOf(node)
+    const own = vertical ? size.width : size.height
+    const kids = children.get(id) ?? []
+    const kidsSpan = kids.length === 0
+      ? 0
+      : kids.reduce((sum, kid, index) => sum + span.get(kid) + (index === 0 ? 0 : SIBLING_GAP), 0)
+    const start = offset + (span.get(id) - (kids.length === 0 ? own : kidsSpan)) / 2
+    // A parent sits over the middle of its children, not at their left edge.
+    const cross = kids.length === 0 ? start : start + kidsSpan / 2 - own / 2
+    const box = { x: 0, y: 0, width: size.width, height: size.height }
+    if (vertical) {
+      box.x = cross + (own - size.width) / 2
+      box.y = depthSize.slice(0, depth).reduce((sum, value) => sum + value + RANK_GAP, 0)
+    } else {
+      box.y = cross + (own - size.height) / 2
+      box.x = depthSize.slice(0, depth).reduce((sum, value) => sum + value + RANK_GAP, 0)
+    }
+    boxes.set(id, box)
+    depthSize[depth] = Math.max(depthSize[depth] ?? 0, vertical ? size.height : size.width)
+    let cursor = start
+    for (const kid of kids) {
+      place(kid, depth + 1, cursor)
+      cursor += span.get(kid) + SIBLING_GAP
+    }
+  }
+  let cursor = 0
+  const guard = new Set()
+  for (const root of rootsOf(nodes, spec.edges ?? [])) {
+    measureSpan(root, guard)
+    place(root, 0, cursor)
+    cursor += Math.max(span.get(root) ?? 0, 1) + SIBLING_GAP * 2
+  }
+  // Nodes the edges never reach still belong on the canvas.
+  for (const node of nodes) {
+    if (boxes.has(node.id)) continue
+    const size = sizeOf(node)
+    boxes.set(node.id, { x: cursor, y: 0, width: size.width, height: size.height })
+    cursor += (vertical ? size.width : size.height) + SIBLING_GAP
+  }
+  normalise(boxes)
+  return boxes
+}
+
+/**
+ * Mind map: the first node at the centre, each level on a ring, and every
+ * parent's slice of the circle shared out among its children.
+ * @param spec - the diagram spec.
+ * @returns the boxes.
+ */
+function radialLayout(spec) {
+  const nodes = spec.nodes ?? []
+  const byId = new Map(nodes.map(node => [node.id, node]))
+  const children = treeOf(nodes, spec.edges ?? [])
+  const boxes = new Map()
+  const base = spec.radius ?? 360
+  const root = rootsOf(nodes, spec.edges ?? [])[0] ?? nodes[0]?.id
+  const centre = sizeOf(byId.get(root) ?? { label: '' })
+  boxes.set(root, { x: -centre.width / 2, y: -centre.height / 2, width: centre.width, height: centre.height })
+  const weight = (id, guard) => {
+    if (guard.has(id)) return 1
+    guard.add(id)
+    const kids = children.get(id) ?? []
+    return kids.length === 0 ? 1 : kids.reduce((sum, kid) => sum + weight(kid, guard), 0)
+  }
+  const put = (id, depth, from, to) => {
+    const kids = children.get(id) ?? []
+    const total = kids.reduce((sum, kid) => sum + weight(kid, new Set()), 0)
+    let angle = from
+    for (const kid of kids) {
+      const share = (to - from) * (weight(kid, new Set()) / Math.max(total, 1))
+      const mid = angle + share / 2
+      const radius = base * (depth + 1)
+      const node = byId.get(kid)
+      if (node === undefined) continue
+      const size = sizeOf(node)
+      boxes.set(kid, {
+        x: Math.cos(mid) * radius - size.width / 2,
+        y: Math.sin(mid) * radius - size.height / 2,
+        width: size.width,
+        height: size.height,
+      })
+      put(kid, depth + 1, angle + share * 0.08, angle + share * 0.92)
+      angle += share
+    }
+  }
+  put(root, 0, -Math.PI / 2, (Math.PI * 3) / 2)
+  let cursor = 0
+  for (const node of nodes) {
+    if (boxes.has(node.id)) continue
+    const size = sizeOf(node)
+    boxes.set(node.id, { x: cursor, y: base * 2, width: size.width, height: size.height })
+    cursor += size.width + SIBLING_GAP
+  }
+  normalise(boxes)
+  return boxes
+}
+
+/**
+ * One line of equal steps, for a timeline or a plain sequence of states.
+ * @param spec - the diagram spec.
+ * @returns the boxes.
+ */
+function lineLayout(spec) {
+  const nodes = spec.nodes ?? []
+  const vertical = spec.direction !== 'LR'
+  const boxes = new Map()
+  let cursor = 0
+  let extent = 0
+  for (const node of nodes) {
+    const size = sizeOf(node)
+    boxes.set(node.id, { x: 0, y: 0, width: size.width, height: size.height })
+    if (vertical) {
+      boxes.get(node.id).y = cursor
+      cursor += size.height + SIBLING_GAP
+      extent = Math.max(extent, size.width)
+    } else {
+      boxes.get(node.id).x = cursor
+      cursor += size.width + SIBLING_GAP
+      extent = Math.max(extent, size.height)
+    }
+  }
+  for (const box of boxes.values()) {
+    if (vertical) box.x = (extent - box.width) / 2
+    else box.y = (extent - box.height) / 2
+  }
+  normalise(boxes)
+  return boxes
+}
+
+/**
+ * A grid: row-major cells sized by the widest node in each column and the
+ * tallest in each row, so nothing touches.
+ * @param spec - the diagram spec.
+ * @returns the boxes.
+ */
+function matrixLayout(spec) {
+  const nodes = spec.nodes ?? []
+  const columns = Math.max(1, Math.min(nodes.length, spec.columns ?? Math.ceil(Math.sqrt(Math.max(nodes.length, 1)))))
+  const rows = Math.ceil(nodes.length / columns)
+  const widths = new Array(columns).fill(0)
+  const heights = new Array(rows).fill(0)
+  nodes.forEach((node, index) => {
+    const size = sizeOf(node)
+    const column = index % columns
+    const row = Math.floor(index / columns)
+    widths[column] = Math.max(widths[column], size.width)
+    heights[row] = Math.max(heights[row], size.height)
+  })
+  const boxes = new Map()
+  nodes.forEach((node, index) => {
+    const size = sizeOf(node)
+    const column = index % columns
+    const row = Math.floor(index / columns)
+    const x = widths.slice(0, column).reduce((sum, value) => sum + value + SIBLING_GAP * 1.5, 0)
+    const y = heights.slice(0, row).reduce((sum, value) => sum + value + RANK_GAP, 0)
+    boxes.set(node.id, { x: x + (widths[column] - size.width) / 2, y: y + (heights[row] - size.height) / 2, width: size.width, height: size.height })
+  })
+  normalise(boxes)
+  return boxes
+}
+
+/** Smallest empty space kept between two boxes. */
+const MIN_GAP_X = 48
+const MIN_GAP_Y = 40
+
+/**
+ * Push apart boxes that ended up on top of each other.
+ *
+ * Radii, grids and hand-placed coordinates can all leave two nodes overlapping,
+ * and an overlap is the one defect a reader always notices. Nodes with explicit
+ * coordinates stay put; everything else is nudged downwards, which keeps the
+ * reading order of a left-to-right diagram intact.
+ * @param boxes - id to box map, mutated.
+ * @param spec - the diagram spec, for its explicit coordinates.
+ */
+function settleOverlaps(boxes, spec) {
+  const pinned = new Set((spec.nodes ?? [])
+    .filter(node => typeof node.x === 'number' || typeof node.y === 'number')
+    .map(node => node.id))
+  const ids = [...boxes.keys()]
+  for (let pass = 0; pass < 12; pass += 1) {
+    let moved = false
+    for (let i = 0; i < ids.length; i += 1) {
+      for (let j = i + 1; j < ids.length; j += 1) {
+        const a = boxes.get(ids[i])
+        const b = boxes.get(ids[j])
+        if (a === undefined || b === undefined) continue
+        const overlapX = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)
+        const overlapY = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y)
+        if (overlapX <= -MIN_GAP_X || overlapY <= -MIN_GAP_Y) continue
+        // The one that may move is nudged; if both are pinned they overlap.
+        const target = pinned.has(ids[j]) ? undefined : b
+        if (target === undefined) continue
+        const push = overlapY + MIN_GAP_Y
+        if (push <= 0) continue
+        target.y += push
+        moved = true
+      }
+    }
+    if (!moved) break
+  }
 }
 
 /**
@@ -324,6 +641,19 @@ function skeletonsOf(spec, theme, offset, taken) {
   const boxes = layoutNodes(spec)
   const { ranks, back } = ranksOf(spec.nodes ?? [], spec.edges ?? [])
   const ink = inkOf(theme)
+  // Animation is a hint for excalidraw-animate, carried in customData: the
+  // title first, then one wave per rank, then the arrows that connect them.
+  const animate = spec.animate === undefined || spec.animate === false
+    ? null
+    : {
+      duration: Math.max(50, Math.round(
+        typeof spec.animate === 'object' && spec.animate !== null
+          ? spec.animate.duration ?? spec.animateDuration ?? 500
+          : spec.animateDuration ?? 500,
+      )),
+      lastRank: ranks.size === 0 ? 0 : Math.max(...ranks.values()),
+    }
+  const orderOf = (rank, phase) => (animate === null ? undefined : { order: phase + rank, duration: animate.duration })
   const skeletons = []
   const usedIds = new Set(taken)
   const shapes = new Map()
@@ -372,6 +702,7 @@ function skeletonsOf(spec, theme, offset, taken) {
       strokeColor: shape === 'text' ? ink : accent.stroke,
       backgroundColor: shape === 'text' ? 'transparent' : accent.fill,
       fillStyle: 'solid',
+      ...(animate === null ? {} : { customData: { animate: orderOf(ranks.get(node.id) ?? 0, 2) } }),
       strokeWidth: shape === 'text' ? 1 : 2,
       // 'clean' is the modern idiom: crisp edges. Anything else keeps the
       // hand-drawn wobble, which is the default a panel user already knows.
@@ -428,6 +759,7 @@ function skeletonsOf(spec, theme, offset, taken) {
       strokeWidth: 2,
       strokeStyle: edge.dashed === true ? 'dashed' : 'solid',
       roughness: spec.style === 'clean' ? 0 : 1,
+      ...(animate === null ? {} : { customData: { animate: orderOf(0, 3 + animate.lastRank) } }),
       start: { id: from },
       end: { id: to },
       endArrowhead: edge.arrow === 'none' ? null : 'arrow',
@@ -536,6 +868,20 @@ export function buildDiagram(spec, theme) {
       fontSize: 28,
       fontFamily: spec.style === 'handdrawn' ? 1 : 2,
       roughness: spec.style === 'clean' ? 0 : 1,
+      ...(spec.animate === undefined || spec.animate === false
+        ? {}
+        : {
+          customData: {
+            animate: {
+              order: 1,
+              duration: Math.max(50, Math.round(
+                typeof spec.animate === 'object' && spec.animate !== null
+                  ? spec.animate.duration ?? spec.animateDuration ?? 500
+                  : spec.animateDuration ?? 500,
+              )),
+            },
+          },
+        }),
       strokeColor: inkOf(theme),
     }, ...skeletons]
     : skeletons

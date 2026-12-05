@@ -82,7 +82,8 @@ dsh plugin --profile web add github:you/dsh-excalidraw-canvas
 
 | 路径 | 作用 |
 |---|---|
-| `index.js` | 宿主半边：画布存储、操作队列、HTTP 路由、五个 agent 工具 |
+| `index.js` | 宿主半边：画布存储、操作队列、HTTP 路由、六个 agent 工具 |
+| `mermaid.js` | `excalidraw_mermaid` 用的 Mermaid 读取器（无 DOM、无依赖） |
 | `src/client/` | 浏览器半边：面板、标签类型注册、场景构建 |
 | `lib/client.js` | 浏览器包（由 `scripts/build.mjs` 生成） |
 | `lib/host-runtime.js` | 内置的 `defineTool` 与配置 schema（由 `scripts/build-host.mjs` 生成） |
@@ -129,18 +130,28 @@ Excalidraw API 执行、保存、回执。面板开着时工具报「已画好�
 
 `excalidraw_draw` 支持 `style: "clean"`（锐利边线，技术图/演示用）或 `"handdrawn"`
 （手绘抖动 + 手写体），节点支持 `fontSize`：主标题 30、注释 14，不用靠加框来分层。
+`layout` 决定排布：`flow`（沿箭头，默认）、`tree`（组织/目录树）、`radial`（思维导图）、
+`timeline`（阶段/版本）、`matrix`（对照网格，配 `columns`）；画之前会把重叠的框推开，
+而显式 `x`/`y` 永远优先。
 
 箭头贴形状边界；环形边会绕到外侧，但**表达「重试」更清楚的方式是画一个终止节点，把动作写进标签**
 （例如「提示：密码错误\n返回重试」）。完整规范在 `skills/excalidraw-diagrams.md`：
 菱形只用于单行的是/否判断、分支箭头标「是」「否」、`direction` 怎么选，以及
 画 → 导出 → `read_image` 自检的循环。宿主会把它注册成运行时技能，agent 自动拿到。
 
+## Mermaid 输入
+
+`excalidraw_mermaid` 直接吃粘贴进来的块：`flowchart`/`graph`，`[]` `()` `(())` `{}` `[(db)]`
+这些形状、`-->` `---` `-.->` 连线、`|边标签|`。解析在宿主做，所以不支持的类型会**带着原因报错**
+而不是画出半张图——`sequenceDiagram`、`classDiagram`、`stateDiagram`、`mindmap` 需要生命线或本画布
+没有的构造，明确拒绝。没有打包 Mermaid 渲染器：那要增加约 3.4 MiB，而这个读取器几百行就够。
+
 ## 已知限制
 
 - 没有后台执行：面板不开，操作只会排队；导出必须面板打开。
 - PNG 默认 2×（面板按钮和 `excalidraw_export` 都是），可用 `scale: 1–4` 换倍数；
   1× 是「一个场景单位一个像素」，手绘图会显得糊。
-- 没有内置 Mermaid 粘贴（省掉约 3.4 MiB 包体），对话框会如实提示。
+- Mermaid 是「读取器」而不是整个语言：不支持 subgraph 容器、`classDef` 样式、时序图/类图/状态图。
 - 冲突只报告、不自动合并。
 - 包里带了 Excalidraw 的字体（约 16 MB，其中 209 个 Xiaolai 分片用于中文手写体）：14.8 MB 的包换来绘制时零网络请求。
 - `excalidraw_export` 始终导出整张画布，它不知道你在界面上选了什么；

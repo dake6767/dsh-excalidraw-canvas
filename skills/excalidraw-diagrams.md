@@ -16,6 +16,7 @@ and whether the picture survives being looked at.
 | Tool | Use it for |
 |---|---|
 | `excalidraw_draw` | A new diagram, or a full redraw (`mode: replace`) / addition (`mode: merge`) |
+| `excalidraw_mermaid` | A pasted Mermaid `flowchart`/`graph`: parsed on the Host, so an unsupported type is refused instead of half-drawn |
 | `excalidraw_read` | Learn the current nodes, ids, labels, and arrows before editing |
 | `excalidraw_edit` | Rename, move, resize, recolor, delete, add nodes/arrows, set `fontSize`, or `reroute: true` after a resize |
 | `excalidraw_add_images` | Screenshots, photos or exported charts, embedded from a file path or a conversation attachment |
@@ -102,6 +103,29 @@ nodes beside it; a tree is a trunk edge plus branch edges, labels free-floating.
 Give those explicit `x`/`y` via `excalidraw_edit` when the automatic layer
 layout would stack them.
 
+## Choosing the layout
+
+Five strategies, picked by the shape of the idea rather than by taste:
+
+| `layout` | Use it for | What it does |
+|---|---|---|
+| `flow` (default) | a process, a request path, a state machine | ranks the nodes along the arrows; a cycle routes outside |
+| `tree` | org chart, file tree, taxonomy, "where does this live" | a parent centred over its children, siblings in a row |
+| `radial` | a mind map, a concept and its facets | the first node at the centre, each level on a ring |
+| `timeline` | phases, releases, a sequence of states | one line in reading order, edges drawn but not ranked |
+| `matrix` | a comparison with no arrows, a 2×2, a feature grid | a grid of cells sized by the widest label; set `columns` |
+
+Explicit `x`/`y` still win over every strategy, so a section can be pinned
+afterwards with `excalidraw_edit`. Whatever the strategy, boxes that would
+overlap are pushed apart before the diagram is drawn; pinned nodes are never
+moved, so an overlap you placed yourself stays yours.
+
+A pasted Mermaid block belongs to `excalidraw_mermaid`, which reads `flowchart`/
+`graph` only: node labels and shapes (`[]` rect, `()` round, `(())` ellipse,
+`{}` diamond, `[(db)]` a teal store), `-->`, `---`, `-.->`, and `|edge label|`.
+A `sequenceDiagram` (lifelines), `classDiagram`, `stateDiagram` or `mindmap` is
+refused by name — draw those by hand with `excalidraw_draw`.
+
 ## Composition
 
 - **Whitespace marks importance.** The hero element gets the most empty space
@@ -110,6 +134,10 @@ layout would stack them.
   connection; if A informs B, draw the arrow.
 - **One flow direction.** `direction: "LR"` for a pipeline or a request path,
   `"TB"` for a process with stages. Do not alternate per section.
+- **Animation is an export aid, not a canvas effect.** `animate: true` writes
+  `customData.animate` (title, then a wave per rank, then the arrows) so the file
+  can be played and exported through excalidraw-animate. Do not promise the user
+  that the panel itself will animate.
 - **Large diagrams are built in passes.** Draw the spine first (`excalidraw_draw`),
   then add one section per `excalidraw_edit` with `addNodes`/`addEdges` and
   explicit coordinates, then wire the cross-section arrows. A single call that
@@ -165,6 +193,9 @@ too small at export size · a lopsided whole.
   is edited with explicit `x`/`y`.
 - There is no syntax highlighting, monospace, dashed fill or gradient: evidence
   is plain text on a `gray` node.
+- `excalidraw_mermaid` reads a subset of Mermaid, not the language: no
+  subgraphs as containers (their nodes land in the flow), no `classDef` styling,
+  no sequence/class/state diagrams.
 - Mermaid text is not supported by this build.
 
 ---
