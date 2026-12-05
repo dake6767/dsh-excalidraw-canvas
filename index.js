@@ -705,12 +705,13 @@ export async function apply(ctx, config) {
     }
     owner.effect(() => skills.register({
       name: 'excalidraw-diagrams',
-      description: 'Author readable Excalidraw diagrams in the DSH canvas panel with the excalidraw_* tools: '
-        + 'layered flow, decision diamonds, retries written as terminal nodes, edge-attached arrows, placing '
-        + 'screenshots as an evenly spaced row or grid, and the draw/export/inspect loop.',
-      whenToUse: 'The user asks to draw, sketch, diagram, or update a flow, architecture, sequence, or mind map '
-        + 'in the Excalidraw canvas panel, refers to an existing canvas, or asks to arrange screenshots or '
-        + 'images on the canvas.',
+      description: 'Author Excalidraw diagrams in the DSH canvas panel with the excalidraw_* tools: diagrams '
+        + 'that argue instead of labelling boxes, evidence over placeholders, container discipline, '
+        + 'shape-meaning mapping, clean vs hand-drawn style, edge-attached arrows, screenshot rows, and the '
+        + 'draw/export/inspect loop.',
+      whenToUse: 'The user asks to draw, sketch, diagram, or update a flow, architecture, sequence, concept, or '
+        + 'mind map in the Excalidraw canvas panel, refers to an existing canvas, or asks to arrange screenshots '
+        + 'or images on the canvas.',
       source: 'runtime',
       content,
     }), 'dsh-excalidraw-canvas: diagram skill')
@@ -731,6 +732,11 @@ export async function apply(ctx, config) {
       y: { type: 'number', description: 'Explicit y in scene coordinates; omit to place automatically.' },
       width: { type: 'number', description: 'Explicit width; omit to size from the label.' },
       height: { type: 'number', description: 'Explicit height; omit to size from the label.' },
+      fontSize: {
+        type: 'number',
+        description: 'Label size in scene units, default 20. Use 28-32 for a hero node and 14-16 for a '
+          + 'detail, so typography carries the hierarchy instead of extra boxes.',
+      },
     },
   }
 
@@ -1006,6 +1012,13 @@ export async function apply(ctx, config) {
       title: { type: 'string', description: 'Optional heading drawn above the diagram.' },
       direction: { type: 'string', enum: ['TB', 'LR'], description: 'Flow direction: TB top-to-bottom (default) or LR left-to-right.' },
       mode: { type: 'string', enum: ['replace', 'merge'], description: 'replace clears the canvas first (default); merge keeps existing content.' },
+      style: {
+        type: 'string',
+        enum: ['clean', 'handdrawn'],
+        description: 'clean draws crisp edges (roughness 0), for technical or presentation diagrams; handdrawn '
+          + 'keeps the wobbly sketch line and the handwriting typeface. Default keeps the hand-drawn line with a '
+          + 'neutral typeface. A node or edge may override nothing else about style.',
+      },
       nodes: { type: 'array', required: true, description: 'Boxes to draw.', items: nodeShape },
       edges: { type: 'array', description: 'Arrows between node ids.', items: edgeShape },
     },
@@ -1031,6 +1044,7 @@ export async function apply(ctx, config) {
         kind: 'draw',
         mode: args.mode ?? 'replace',
         direction: args.direction ?? 'TB',
+        style: args.style ?? null,
         title: args.title ?? null,
         nodes: args.nodes,
         edges: args.edges ?? [],
@@ -1050,9 +1064,15 @@ export async function apply(ctx, config) {
     description:
       'Change an existing Excalidraw canvas by element id: rename labels, move or resize nodes, recolor them, '
       + 'delete elements, or add nodes and arrows to what is already drawn. Read the canvas with '
-      + 'excalidraw_read first to learn the ids.',
+      + 'excalidraw_read first to learn the ids. Rebuilding a label keeps its typeface and size unless fontSize '
+      + 'is given, and reroute re-attaches every arrow after a resize.',
     parameters: {
       name: { type: 'string', required: true, description: 'Canvas name without the extension.' },
+      style: {
+        type: 'string',
+        enum: ['clean', 'handdrawn'],
+        description: 'Line style for the nodes and arrows this edit adds; existing elements keep their own.',
+      },
       edits: {
         type: 'array',
         description: 'Per-element changes, matched by element id.',
@@ -1108,6 +1128,7 @@ export async function apply(ctx, config) {
         addNodes,
         addEdges,
         reroute,
+        style: args.style ?? null,
       }, config.applyTimeoutMs, exec?.agent?.session?.id)
       const detail = outcome?.detail
       const changed = detail?.changed ?? edits.length

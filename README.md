@@ -113,12 +113,25 @@ the VS Code extension, or Obsidian.
 
 ## Authoring conventions
 
-Arrows attach to shape edges, and a cycle edge is routed around the outside, but
-the readable way to draw a retry is a terminal node whose label states the
-action. `skills/excalidraw-diagrams.md` holds the full set — diamonds as
-single-line questions, `是`/`否` branch labels, `direction` choice, and the
-draw → export → `read_image` inspection loop — and the Host half registers it as
-a runtime skill so agents get it automatically.
+A diagram has to argue, not label boxes: cover the text and the structure should
+still carry the idea. `skills/excalidraw-diagrams.md` holds the method — the
+isomorphism and teaching tests, when to reach for evidence instead of
+placeholders, container discipline with typography doing the hierarchy, a
+shape-meaning table, lines used as structure, and the mandatory
+draw → export → `read_image` → fix loop. The Host registers it as a runtime
+skill, so any agent drawing here gets it.
+
+`excalidraw_draw` takes `style: "clean"` for crisp edges (technical and
+presentation diagrams) or `"handdrawn"` for the sketch line and the handwriting
+typeface; nodes take `fontSize`, so a hero label can be 30 and an annotation 14
+without adding boxes. Arrows attach to shape edges, a cycle routes around the
+outside, and a retry reads best as a terminal node whose label states the action.
+
+The method is adapted from the community skill
+[coleam00/excalidraw-diagram-skill](https://github.com/coleam00/excalidraw-diagram-skill)
+(re-expressed for these tools; that repository carries no license), and the
+layout ideas for the roadmap come from
+[axtonliu/axton-obsidian-visual-skills](https://github.com/axtonliu/axton-obsidian-visual-skills) (MIT).
 
 ## Limits
 

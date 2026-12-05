@@ -373,11 +373,15 @@ function skeletonsOf(spec, theme, offset, taken) {
       backgroundColor: shape === 'text' ? 'transparent' : accent.fill,
       fillStyle: 'solid',
       strokeWidth: shape === 'text' ? 1 : 2,
-      roughness: 1,
+      // 'clean' is the modern idiom: crisp edges. Anything else keeps the
+      // hand-drawn wobble, which is the default a panel user already knows.
+      roughness: spec.style === 'clean' ? 0 : 1,
       opacity: 100,
     }
+    const fontFamily = spec.style === 'handdrawn' ? 1 : 2
+    const fontSize = node.fontSize ?? 20
     if (shape === 'text') {
-      skeletons.push({ ...base, type: 'text', text: node.label, fontSize: 20, fontFamily: 2, strokeColor: ink })
+      skeletons.push({ ...base, type: 'text', text: node.label, fontSize, fontFamily, strokeColor: ink })
       continue
     }
     const type = shape === 'ellipse' ? 'ellipse' : shape === 'diamond' ? 'diamond' : 'rectangle'
@@ -387,7 +391,7 @@ function skeletonsOf(spec, theme, offset, taken) {
       width: box.width,
       height: box.height,
       ...(shape === 'round' ? { roundness: { type: 3 } } : {}),
-      label: { text: node.label, strokeColor: '#1e1e1e', fontSize: 20, fontFamily: 2 },
+      label: { text: node.label, strokeColor: '#1e1e1e', fontSize, fontFamily },
     })
   }
   // A back edge runs outside everything, not merely outside its own endpoints.
@@ -423,7 +427,7 @@ function skeletonsOf(spec, theme, offset, taken) {
       strokeColor: ink,
       strokeWidth: 2,
       strokeStyle: edge.dashed === true ? 'dashed' : 'solid',
-      roughness: 1,
+      roughness: spec.style === 'clean' ? 0 : 1,
       start: { id: from },
       end: { id: to },
       endArrowhead: edge.arrow === 'none' ? null : 'arrow',
@@ -530,7 +534,8 @@ export function buildDiagram(spec, theme) {
       x: 0,
       y: -72,
       fontSize: 28,
-      fontFamily: 2,
+      fontFamily: spec.style === 'handdrawn' ? 1 : 2,
+      roughness: spec.style === 'clean' ? 0 : 1,
       strokeColor: inkOf(theme),
     }, ...skeletons]
     : skeletons
@@ -616,6 +621,10 @@ export function applyEdit(elements, op, theme) {
     detail.changed += 1
     // A label change on a container is rebuilt so Excalidraw re-measures it.
     const label = edit.label
+    // The label is a separate element: renaming a title must not quietly reset
+    // its size or its typeface back to the default.
+    const existingLabel = live.find(candidate =>
+      candidate.type === 'text' && candidate.containerId === element.id && candidate.isDeleted !== true)
     const regenerated = materialize([{
       id: element.id,
       type: element.type === 'rectangle' || element.type === 'ellipse' || element.type === 'diamond' ? element.type : 'rectangle',
@@ -627,9 +636,14 @@ export function applyEdit(elements, op, theme) {
       backgroundColor: edit.color !== undefined ? (PALETTE[edit.color]?.fill ?? element.backgroundColor) : element.backgroundColor,
       fillStyle: 'solid',
       strokeWidth: 2,
-      roughness: 1,
+      roughness: element.roughness ?? 1,
       roundness: element.roundness ?? undefined,
-      label: { text: label, strokeColor: '#1e1e1e', fontSize: edit.fontSize ?? 20, fontFamily: 2 },
+      label: {
+        text: label,
+        strokeColor: '#1e1e1e',
+        fontSize: edit.fontSize ?? existingLabel?.fontSize ?? 20,
+        fontFamily: existingLabel?.fontFamily ?? 2,
+      },
     }])
     removed.add(element.id)
     rebuilt.add(element.id)
@@ -659,7 +673,7 @@ export function applyEdit(elements, op, theme) {
     const bounds = boundsOf(kept)
     const offset = bounds === null ? { x: 0, y: 0 } : { x: bounds.maxX + 160, y: bounds.minY }
     extra.push(...materialize(skeletonsOf(
-      { nodes: op.addNodes ?? [], edges: op.addEdges ?? [], direction: 'TB' },
+      { nodes: op.addNodes ?? [], edges: op.addEdges ?? [], direction: 'TB', style: op.style },
       theme,
       offset,
       taken,

@@ -17,7 +17,16 @@ export function convertToExcalidrawElements(skeletons) {
     const element = { ...skeleton, width: skeleton.width ?? 120, height: skeleton.height ?? 60, isDeleted: false }
     out.push(element)
     if (skeleton.label) {
-      out.push({ id: 'text:' + skeleton.id, type: 'text', containerId: skeleton.id, text: skeleton.label.text, originalText: skeleton.label.text, isDeleted: false })
+      out.push({
+        id: 'text:' + skeleton.id,
+        type: 'text',
+        containerId: skeleton.id,
+        text: skeleton.label.text,
+        originalText: skeleton.label.text,
+        fontSize: skeleton.label.fontSize,
+        fontFamily: skeleton.label.fontFamily,
+        isDeleted: false,
+      })
     }
   }
   return out
@@ -209,7 +218,33 @@ try {
     throw new Error('a cycle reordered the nodes that do not form it')
   }
 
+  // Style and typography: `clean` means crisp edges, and a node's fontSize has
+  // to survive as the label's font size or hierarchy through type is a lie.
+  const styleSpec = {
+    direction: 'LR',
+    nodes: [
+      { id: 'hero', label: 'Hero', fontSize: 30 },
+      { id: 'note', label: 'note', shape: 'text', fontSize: 14 },
+    ],
+    edges: [{ from: 'hero', to: 'note' }],
+  }
+  const cleanScene = buildDiagram({ ...styleSpec, style: 'clean' }, 'light')
+  const roughScene = buildDiagram({ ...styleSpec, style: 'handdrawn' }, 'light')
+  const plainScene = buildDiagram(styleSpec, 'light')
+  const roughOf = scene => scene.filter(element => element.type !== 'text' || element.containerId === undefined)
+    .map(element => element.roughness)
+  if (roughOf(cleanScene).some(value => value !== 0)) throw new Error('style clean left a rough element')
+  if (roughOf(plainScene).some(value => value !== 1)) throw new Error('the default style is no longer hand-drawn')
+  const heroLabel = cleanScene.find(element => element.type === 'text' && element.containerId === 'hero')
+  const noteLabel = cleanScene.find(element => element.type === 'text' && element.id === 'note')
+  if (heroLabel?.fontSize !== 30) throw new Error(`container label ignored fontSize: ${heroLabel?.fontSize}`)
+  if (noteLabel?.fontSize !== 14) throw new Error(`text node ignored fontSize: ${noteLabel?.fontSize}`)
+  const handLabel = roughScene.find(element => element.type === 'text' && element.containerId === 'hero')
+  if (handLabel?.fontFamily !== 1) throw new Error(`handdrawn kept a neutral typeface: ${handLabel?.fontFamily}`)
+  if (heroLabel?.fontFamily !== 2) throw new Error(`clean used the handwriting typeface: ${heroLabel?.fontFamily}`)
+
   console.log(`layout ok: ${values.length} nodes, ${bound.length} bound arrows, LR ok, boundary + back-edge routing ok`)
+  console.log('style ok: clean is rough=0, default is rough=1, handdrawn is fontFamily 1, fontSize honoured')
 } finally {
   await rm(workspace, { recursive: true, force: true })
 }

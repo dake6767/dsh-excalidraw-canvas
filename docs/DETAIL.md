@@ -87,6 +87,15 @@ you drag shapes and retype labels by hand, and each side sees the other's work.
 - **Two-way editing.** Manual edits autosave about half a second after you stop.
   An agent operation is applied to the live editor and saved the same way.
 
+## Style and typography
+
+`excalidraw_draw` accepts `style: "clean"` (roughness 0, for technical and
+presentation diagrams), `"handdrawn"` (sketch line plus the handwriting
+typeface), or nothing (the default wobbly line with a neutral typeface). Every
+node accepts `fontSize`, default 20; `excalidraw_edit` can restyle a node added
+later and carries the same `style` for the nodes it adds. Renaming a label keeps
+its typeface and size, and `reroute` re-attaches arrows after a resize.
+
 ## Files
 
 Documents live in `excalidraw/` inside the session's working directory — the
