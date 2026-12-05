@@ -15,6 +15,11 @@ export function convertToExcalidrawElements(skeletons) {
   const out = []
   for (const skeleton of skeletons) {
     const element = { ...skeleton, width: skeleton.width ?? 120, height: skeleton.height ?? 60, isDeleted: false }
+    // The real converter resolves start/end ids into bindings, and only for the
+    // elements in this batch — the stub has to do the same or a batch-external
+    // edge looks bound here while being unbound in the browser.
+    if (skeleton.start?.id) element.startBinding = { elementId: skeleton.start.id, focus: 0, gap: 20 }
+    if (skeleton.end?.id) element.endBinding = { elementId: skeleton.end.id, focus: 0, gap: 20 }
     out.push(element)
     if (skeleton.label) {
       out.push({
@@ -361,6 +366,10 @@ try {
     const [start, end] = arrow.points
     if (start[0] === 0 && end[0] === 0 && start[1] === 0 && end[1] === 0) {
       throw new Error(`arrow ${arrow.id} has no length`)
+    }
+    // Geometry alone is not enough: an unbound arrow stops following its shapes.
+    if (arrow.startBinding?.elementId === undefined || arrow.endBinding?.elementId === undefined) {
+      throw new Error(`arrow ${arrow.id} is not bound to both ends`)
     }
   }
 

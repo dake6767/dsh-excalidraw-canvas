@@ -1117,12 +1117,23 @@ function attachCrossEdges(elements, edges, theme) {
     }
   }
   if (skeletons.length === 0) return { elements, attached: 0 }
+  const arrows = materialize(skeletons)
+  // `convertToExcalidrawElements` only resolves a binding between elements in
+  // the same batch, so an arrow that points at something already on the canvas
+  // comes out unbound: its geometry is right until a shape moves. Record the
+  // binding here, the shape Excalidraw itself writes.
+  for (const arrow of arrows) {
+    const source = skeletons.find(skeleton => skeleton.id === arrow.id)
+    if (source === undefined || source.start === undefined || source.end === undefined) continue
+    arrow.startBinding = { elementId: source.start.id, focus: 0, gap: 20 }
+    arrow.endBinding = { elementId: source.end.id, focus: 0, gap: 20 }
+  }
   return {
-    elements: restoreElements([...elements, ...materialize(skeletons)], null, {
+    elements: restoreElements([...elements, ...arrows], null, {
       repairBindings: true,
       refreshDimensions: true,
     }),
-    attached: skeletons.length,
+    attached: arrows.length,
   }
 }
 
