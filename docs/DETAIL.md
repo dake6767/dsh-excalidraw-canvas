@@ -87,6 +87,15 @@ you drag shapes and retype labels by hand, and each side sees the other's work.
 - **Two-way editing.** Manual edits autosave about half a second after you stop.
   An agent operation is applied to the live editor and saved the same way.
 
+## Wiring what is already drawn
+
+An `excalidraw_edit` edge whose endpoint is an existing element cannot ride the
+layout of the nodes the same call adds: that element sits at scene coordinates
+the layout never sees. `attachCrossEdges` builds those arrows from the real
+geometry of both ends after the merge, records the binding on both elements (so
+the editor keeps it attached) and skips an edge whose endpoint is not a shape.
+Without it the arrow collapsed into the top-right corner of the canvas.
+
 ## Layouts
 
 `excalidraw_draw` and `excalidraw_mermaid` take `layout`: `flow` (the layered

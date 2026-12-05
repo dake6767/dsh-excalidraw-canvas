@@ -55,7 +55,7 @@ try {
     }],
   }).then(async (result) => writeFile(outFile, result.outputFiles[0].text, 'utf8'))
 
-  const { buildDiagram, layoutNodes, mergeDiagram } = await import(pathToFileURL(outFile).href)
+  const { buildDiagram, layoutNodes, mergeDiagram, applyEdit } = await import(pathToFileURL(outFile).href)
 
   const spec = {
     direction: 'TB',
@@ -326,6 +326,43 @@ try {
     edges: [],
   })
   if (pinnedApart.get('left').x !== 0) throw new Error('pinned node moved during collision settling')
+
+  // An edit that wires a NEW node to an EXISTING one has to bind both ends: the
+  // existing element sits at scene coordinates the new layout never sees.
+  const baseScene = buildDiagram({
+    direction: 'LR',
+    nodes: [{ id: 'left', label: 'existing' }, { id: 'right', label: 'also existing' }],
+    edges: [{ from: 'left', to: 'right' }],
+  }, 'light')
+  const wired = applyEdit(baseScene, {
+    edits: [],
+    remove: [],
+    addNodes: [{ id: 'fresh', label: 'fresh node' }],
+    addEdges: [
+      { from: 'right', to: 'fresh', label: 'attach' },
+      { from: 'left', to: 'right', label: 're-wire' },
+      { from: 'fresh', to: 'right' },
+    ],
+  }, 'light')
+  const crossArrows = wired.elements.filter(element =>
+    element.type === 'arrow' && ((element.start?.id === 'right' && element.end?.id === 'fresh')
+      || (element.start?.id === 'left' && element.end?.id === 'right')
+      || (element.start?.id === 'fresh' && element.end?.id === 'right')))
+  const attached = wired.detail.added
+  if (crossArrows.length < 3) {
+    throw new Error(`cross-element edges missing: ${crossArrows.length} of 3, detail.added=${attached}`)
+  }
+  const rightBox = wired.elements.find(element => element.id === 'right')
+  const boundToList = Array.isArray(rightBox?.boundElements) ? rightBox.boundElements : []
+  if (!boundToList.some(entry => entry.type === 'arrow')) {
+    throw new Error('an attached arrow was not recorded on the existing element')
+  }
+  for (const arrow of crossArrows) {
+    const [start, end] = arrow.points
+    if (start[0] === 0 && end[0] === 0 && start[1] === 0 && end[1] === 0) {
+      throw new Error(`arrow ${arrow.id} has no length`)
+    }
+  }
 
   console.log(`layout ok: ${values.length} nodes, ${bound.length} bound arrows, LR ok, boundary + back-edge routing ok`)
   console.log('layouts ok: tree nests and spreads, radial at radius 360, timeline in order, matrix row-major, no overlaps')

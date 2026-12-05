@@ -18,7 +18,7 @@ and whether the picture survives being looked at.
 | `excalidraw_draw` | A new diagram, or a full redraw (`mode: replace`) / addition (`mode: merge`) |
 | `excalidraw_mermaid` | A pasted Mermaid `flowchart`/`graph`: parsed on the Host, so an unsupported type is refused instead of half-drawn |
 | `excalidraw_read` | Learn the current nodes, ids, labels, and arrows before editing |
-| `excalidraw_edit` | Rename, move, resize, recolor, delete, add nodes/arrows, set `fontSize`, or `reroute: true` after a resize |
+| `excalidraw_edit` | Rename, move, resize, recolor, delete, add nodes/arrows, set `fontSize`, or `reroute: true` after a resize. An added arrow may name an element already on the canvas; it binds to that shape's real edge |
 | `excalidraw_add_images` | Screenshots, photos or exported charts, embedded from a file path or a conversation attachment |
 | `excalidraw_export` | PNG or SVG next to the document, for a document or a visual check |
 

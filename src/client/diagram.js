@@ -1015,11 +1015,20 @@ export function applyEdit(elements, op, theme) {
     kept.push(replacements.get(element.id) ?? element)
   }
   const taken = new Set([...kept.map(element => element.id), ...extra.map(element => element.id)])
-  if ((op.addNodes ?? []).length > 0 || (op.addEdges ?? []).length > 0) {
+  const addedNodes = op.addNodes ?? []
+  const addedEdges = op.addEdges ?? []
+  const newNodeIds = new Set(addedNodes.map(node => node.id))
+  // An edge that touches something already on the canvas cannot be laid out with
+  // the new nodes: its endpoints are in scene coordinates and off that layout.
+  // Those are attached to the merged scene afterwards, so "wire this new node to
+  // an existing one" actually lands on both shapes.
+  const localEdges = addedEdges.filter(edge => newNodeIds.has(edge.from) && newNodeIds.has(edge.to))
+  const crossEdges = addedEdges.filter(edge => !(newNodeIds.has(edge.from) && newNodeIds.has(edge.to)))
+  if (addedNodes.length > 0 || localEdges.length > 0) {
     const bounds = boundsOf(kept)
     const offset = bounds === null ? { x: 0, y: 0 } : { x: bounds.maxX + 160, y: bounds.minY }
     extra.push(...materialize(skeletonsOf(
-      { nodes: op.addNodes ?? [], edges: op.addEdges ?? [], direction: 'TB', style: op.style },
+      { nodes: addedNodes, edges: localEdges, direction: 'TB', style: op.style },
       theme,
       offset,
       taken,
@@ -1027,13 +1036,94 @@ export function applyEdit(elements, op, theme) {
   }
   detail.removed = [...removed].filter(id => !rebuilt.has(id) && !rebuiltLabels.has(id)).length
   detail.added = (op.addNodes ?? []).length + (op.addEdges ?? []).length
-  const merged = restoreElements([...kept, ...extra], null, { repairBindings: true, refreshDimensions: true })
+  const attached = attachCrossEdges(restoreElements([...kept, ...extra], null, {
+    repairBindings: true,
+    refreshDimensions: true,
+  }), crossEdges, theme)
+  const merged = attached.elements
+  detail.added += attached.attached
   if (op.reroute === true) {
     const repaired = rerouteArrows(merged)
     detail.rerouted = repaired.rerouted
     return { elements: repaired.elements, detail }
   }
   return { elements: merged, detail }
+}
+
+/**
+ * Connect elements that are already on the canvas.
+ *
+ * `excalidraw_edit` lays out the nodes it adds, which is why an edge between two
+ * fresh nodes rides that layout. An edge that names an existing element cannot:
+ * that element is at scene coordinates the layout knows nothing about, so the
+ * arrow is built here instead, from the real geometry of both ends, and its
+ * binding is recorded on both elements so the editor keeps it attached.
+ * @param elements - the merged scene.
+ * @param edges - edges to attach, `{ from, to, label?, dashed?, arrow? }`.
+ * @param theme - canvas theme.
+ * @returns the new scene and how many edges were attached.
+ */
+function attachCrossEdges(elements, edges, theme) {
+  if (edges.length === 0) return { elements, attached: 0 }
+  const ink = inkOf(theme)
+  const byId = new Map(elements.map(element => [element.id, element]))
+  const boxOf = (id) => {
+    const element = byId.get(id)
+    if (element === undefined || element.isDeleted) return undefined
+    if (element.type !== 'rectangle' && element.type !== 'ellipse' && element.type !== 'diamond') return undefined
+    return { x: element.x, y: element.y, width: element.width ?? 0, height: element.height ?? 0 }
+  }
+  const shapeOf = (id) => {
+    const element = byId.get(id)
+    if (element?.type === 'ellipse') return 'ellipse'
+    if (element?.type === 'diamond') return 'diamond'
+    return 'rect'
+  }
+  const taken = new Set(elements.map(element => element.id))
+  const skeletons = []
+  for (const edge of edges) {
+    const startBox = boxOf(edge.from)
+    const endBox = boxOf(edge.to)
+    if (startBox === undefined || endBox === undefined) continue
+    let id = `edge:${edge.from}->${edge.to}`
+    let index = 2
+    while (taken.has(id)) id = `edge:${edge.from}->${edge.to}-${index++}`
+    taken.add(id)
+    const from = boundaryPoint(startBox, centreOf(endBox), shapeOf(edge.from))
+    const to = boundaryPoint(endBox, centreOf(startBox), shapeOf(edge.to))
+    const skeleton = {
+      id,
+      type: 'arrow',
+      x: from.x,
+      y: from.y,
+      strokeColor: ink,
+      strokeWidth: 2,
+      strokeStyle: edge.dashed === true ? 'dashed' : 'solid',
+      roughness: byId.get(edge.from)?.roughness ?? 1,
+      start: { id: edge.from },
+      end: { id: edge.to },
+      startArrowhead: edge.arrow === 'both' ? 'arrow' : null,
+      endArrowhead: edge.arrow === 'none' ? null : 'arrow',
+      points: [[0, 0], [to.x - from.x, to.y - from.y]],
+    }
+    if (edge.label !== undefined) skeleton.label = { text: edge.label, strokeColor: ink, fontSize: 16, fontFamily: 2 }
+    skeletons.push(skeleton)
+    // Record the binding on both ends, the way a hand-drawn arrow would.
+    for (const endpoint of [edge.from, edge.to]) {
+      const element = byId.get(endpoint)
+      if (element === undefined) continue
+      const bound = Array.isArray(element.boundElements) ? element.boundElements.filter(Boolean) : []
+      if (!bound.some(entry => entry.id === id)) element.boundElements = [...bound, { type: 'arrow', id }]
+    }
+  }
+  if (skeletons.length === 0) return { elements, attached: 0 }
+  return {
+    elements: restoreElements([...elements, ...materialize(skeletons)], null, {
+      repairBindings: true,
+      refreshDimensions: true,
+    }),
+    attached: skeletons.length,
+  }
 }
 
 /**
