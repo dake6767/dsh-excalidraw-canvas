@@ -168,19 +168,22 @@ excalidraw/
 The `.excalidraw` file is the only source of truth. It opens in excalidraw.com,
 the VS Code extension, or Obsidian. Exports are plain PNG/SVG.
 
-## How the two sides talk
+## How the two sides talk (and background execution)
 
-The Host half owns the documents and a queue of pending operations. The browser
-half polls that queue about once a second, applies each operation through the
-Excalidraw API, saves the result, and acknowledges it. An agent draw therefore
-reports "drawn" when the panel is open, and "queued" when it is not — the
-operation is kept until the canvas is opened.
+When the browser panel is actively polling `/api/ops` for the target canvas,
+the Host dispatches operations to the live Excalidraw editor so manual work and
+undo history stay intact. When no panel is open on that canvas (or if the panel
+closes mid-flight), the Host executes `draw`, `mermaid`, `edit`, and
+`add_images` immediately in pure Node.js (`lib/host-diagram.js`) and writes the
+valid `.excalidraw` v2 file atomically to disk. For `excalidraw_export`, the
+Host falls back to local headless Chrome/Chromium reusing `lib/client.js` and
+the bundled offline fonts.
 
 ## Limits
 
-- The panel must be open for the agent's change to appear and for exports; a
-  queued change applies as soon as it opens, but nothing is applied in the
-  background.
+- Headless `excalidraw_export` (when the panel is closed) requires a local
+  Chrome/Chromium/Edge binary (or `EXCALIDRAW_CHROME_PATH`); all scene
+  read/draw/mermaid/edit/image operations run in pure Node.js without a browser.
 - Mermaid text pasted into Excalidraw's insert dialog is not supported: Mermaid,
   Cytoscape, and KaTeX are left out of the bundle, which saves about 3.4 MiB.
 - Scene conflicts are reported, not merged. When another program rewrites the

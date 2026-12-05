@@ -7,7 +7,7 @@
  * builder is therefore vendored here at build time instead of imported.
  */
 import { build } from 'esbuild'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -31,5 +31,29 @@ const result = await build({
 })
 
 await mkdir(join(root, 'lib'), { recursive: true })
-await (await import('node:fs/promises')).writeFile(join(root, 'lib', 'host-runtime.js'), result.outputFiles[0].text, 'utf8')
+await writeFile(join(root, 'lib', 'host-runtime.js'), result.outputFiles[0].text, 'utf8')
 console.log(`host runtime: ${(result.outputFiles[0].contents.length / 1024).toFixed(0)} KiB -> lib/host-runtime.js`)
+
+// Bundle the shared diagram engine against the pure-Node Excalidraw v2 shim so
+// the Host can execute draw/mermaid/edit/add_images directly when no panel is open.
+const shimPath = join(root, 'src', 'host', 'excalidraw-shim.js')
+const diagramResult = await build({
+  entryPoints: [join(root, 'src', 'client', 'diagram.js')],
+  bundle: true,
+  write: false,
+  format: 'esm',
+  platform: 'node',
+  target: 'node22',
+  minify: true,
+  legalComments: 'none',
+  logLevel: 'warning',
+  plugins: [{
+    name: 'host-excalidraw-shim',
+    setup(b) {
+      b.onResolve({ filter: /^@excalidraw\/excalidraw$/ }, () => ({ path: shimPath }))
+    },
+  }],
+})
+
+await writeFile(join(root, 'lib', 'host-diagram.js'), diagramResult.outputFiles[0].text, 'utf8')
+console.log(`host diagram: ${(diagramResult.outputFiles[0].contents.length / 1024).toFixed(0)} KiB -> lib/host-diagram.js`)

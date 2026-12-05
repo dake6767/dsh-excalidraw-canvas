@@ -86,6 +86,8 @@ dsh plugin --profile web add github:you/dsh-excalidraw-canvas
 | `src/client/` | 浏览器半边：面板、标签类型注册、场景构建 |
 | `lib/client.js` | 浏览器包（由 `scripts/build.mjs` 生成） |
 | `lib/host-runtime.js` | 内置的 `defineTool` 与配置 schema（由 `scripts/build-host.mjs` 生成） |
+| `lib/host-diagram.js` | 纯 Node 宿主侧画图引擎包，用于面板关闭时后台直接落盘 |
+| `src/host/` | 纯 Node Excalidraw v2 序列化层 + 零依赖无头 Chrome 导出器 |
 | `assets/fonts/` | Excalidraw 的手写字体，由宿主提供 |
 | `locale/`、`icon.svg`、`docs/DETAIL.md` | 插件管理器的元数据 |
 | `skills/excalidraw-diagrams.md` | 作图规范，运行时注册为 `excalidraw-diagrams` 技能 |
@@ -98,6 +100,7 @@ npm run build           # 浏览器包 + 宿主运行时
 npm run check:layout    # 布局计算自检（15 种布局 + 分组）
 npm run check:selection # 选区推导自检（标签、连线、已删除元素）
 npm run check:mermaid   # Mermaid 解析自检（8 种图型）
+npm run check:headless  # 后台无面板执行与导出端到端自检
 ```
 
 然后在 DSH 里安装这个目录：**插件 → 添加插件**，或让 `plugin_manager`
@@ -112,11 +115,13 @@ npm run check:mermaid   # Mermaid 解析自检（8 种图型）
 | `applyTimeoutMs` | `8000` | 一次工具调用等待面板执行的最长时间 |
 | `exportTimeoutMs` | `20000` | 一次导出等待浏览器渲染的最长时间 |
 
-## 两边是怎么协作的
+## 两边是怎么协作的（含后台执行）
 
-宿主负责文档，以及一个内存里的待执行操作队列。面板轮询这个队列，逐条通过
-Excalidraw API 执行、保存、回执。面板开着时工具报「已画好」，没开时报「已排队」——
-排队的操作会一直等着，直到那张画布被打开。
+当目标画布的面板**处于打开状态**（由面板每秒 `/api/ops` 心跳感知）时，宿主会把操作派发给实时编辑器执行，保留撤销栈与手动编辑状态。
+
+当面板**未打开**（或运行在 CLI、子代理、后台任务中）时，不再干等或只排队：
+- `excalidraw_draw`、`excalidraw_mermaid`、`excalidraw_edit`、`excalidraw_add_images` 会通过纯 Node 引擎（`lib/host-diagram.js`）在宿主侧**毫秒级直接执行并原子落盘**标准 `.excalidraw` v2 文档，同时在浏览器开着时仍通知侧栏自动打开。
+- `excalidraw_export` 会自动回退调用本机无头 Chrome/Chromium/Edge（直接复用已打包的 `lib/client.js` 与离线字体，可通过 `EXCALIDRAW_CHROME_PATH` 指定浏览器路径），在后台直接产出 PNG / SVG。
 
 画布文件就是普通的 `.excalidraw` 文档：excalidraw.com、VS Code 插件、Obsidian
 都能直接打开。
@@ -187,7 +192,7 @@ groups: [
 
 ## 已知限制
 
-- 没有后台执行：面板不开，操作只会排队；导出必须面板打开。
+- 面板关闭时的后台 `excalidraw_export`（导出 PNG/SVG）需要本机安装 Chrome/Chromium/Edge（或配置 `EXCALIDRAW_CHROME_PATH`）；其余全部画图、读取、编辑、Mermaid 转换与插图操作均为纯 Node.js 执行，无需浏览器。
 - PNG 默认 2×（面板按钮和 `excalidraw_export` 都是），可用 `scale: 1–4` 换倍数；
   1× 是「一个场景单位一个像素」，手绘图会显得糊。
 - Mermaid 为轻量级宿主解析器，覆盖上述 8 种主流图型（暂不支持 flowchart `subgraph` 容器、`classDef` 样式、`pie`、`journey`）。

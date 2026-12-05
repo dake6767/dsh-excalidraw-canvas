@@ -329,8 +329,10 @@ too small at export size · a lopsided whole.
 
 ## Limits
 
-- A panel that is not open only queues the operation; say so if a tool answers
-  "Queued".
+- When no Excalidraw panel is open, `draw`/`mermaid`/`edit`/`add_images` run
+  immediately on the Host in pure Node.js, and `excalidraw_export` falls back
+  to headless Chrome (requiring a local Chrome/Chromium/Edge binary or
+  `EXCALIDRAW_CHROME_PATH`).
 - Layout is layered and straight-edged, and arrows are straight lines with an
   optional label — no elbow routing. A diagram that needs hand-placed structure
   is edited with explicit `x`/`y`.

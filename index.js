@@ -15,6 +15,8 @@ import { homedir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Schema as z, defineTool } from './lib/host-runtime.js'
+import { applyEdit as hostApplyEdit, buildDiagram as hostBuildDiagram, imageElements as hostImageElements, mergeDiagram as hostMergeDiagram } from './lib/host-diagram.js'
+import { exportSceneHeadless } from './src/host/headless-export.js'
 import { parseMermaid } from './mermaid.js'
 
 export const name = 'excalidraw'
@@ -405,6 +407,10 @@ function formatSummary(canvas, summary) {
 export async function apply(ctx, config) {
   /** Pending operations per canvas name, with the waiters an agent call is blocked on. */
   const queues = new Map()
+  /** Last timestamp an open browser panel polled `/api/ops` for a given canvas key. */
+  const panelSeen = new Map()
+  /** How recently a panel must have polled to be considered actively open on a canvas. */
+  const PANEL_ACTIVE_MS = 3500
   /** Canvas names whose panel an agent asked the browser to open. */
   const openRequests = new Map()
   /** What the browser half reported about its own activation, newest last. */
@@ -662,6 +668,7 @@ export async function apply(ctx, config) {
         if (request.method === 'GET') {
           const url = new URL(request.url ?? '/', 'http://localhost')
           const identity = identityOf(requestOf(url.searchParams))
+          panelSeen.set(identity.key, Date.now())
           const queue = queues.get(identity.key)
           sendJson(response, 200, {
             ops: (queue?.ops ?? []).map(entry => ({ id: entry.id, op: entry.op })),
@@ -987,11 +994,93 @@ export async function apply(ctx, config) {
     return { applied: false, summary: copy.queued }
   }
 
+  /** Whether an open browser panel is currently polling this exact canvas. */
+  const isPanelActive = key => (Date.now() - (panelSeen.get(key) ?? 0)) < PANEL_ACTIVE_MS
+
+  /**
+   * Execute a write operation directly on the Host in pure Node.js when no
+   * browser panel is actively open on that canvas.
+   * @param identity - resolved canvas identity.
+   * @param op - draw / edit / images / clear operation.
+   * @returns canonical dispatch outcome.
+   */
+  const applyOnHost = async (identity, op) => {
+    const existing = await readDocument(identity.file)
+    const baseScene = existing.exists && existing.scene !== null
+      ? existing.scene
+      : {
+        type: 'excalidraw',
+        version: 2,
+        source: 'dsh-excalidraw-canvas',
+        elements: [],
+        appState: {
+          viewBackgroundColor: '#ffffff',
+          gridSize: null,
+          currentItemFontFamily: 5,
+          currentItemRoughness: 1,
+          currentItemRoundness: 'round',
+        },
+        files: {},
+      }
+    let elements = Array.isArray(baseScene.elements) ? baseScene.elements : []
+    const files = { ...(baseScene.files ?? {}) }
+    const detail = { changed: 0, matched: 0, removed: 0, added: 0, nodes: 0, arrows: 0, error: null }
+    const theme = baseScene.appState?.viewBackgroundColor === '#121212' ? 'dark' : 'light'
+
+    try {
+      if (op.kind === 'draw') {
+        const live = elements.filter(element => !element?.isDeleted)
+        elements = op.mode === 'merge' ? hostMergeDiagram(live, op, theme) : hostBuildDiagram(op, theme)
+        detail.nodes = (op.nodes ?? []).length
+        detail.arrows = (op.edges ?? []).length
+      } else if (op.kind === 'edit') {
+        const live = elements.filter(element => !element?.isDeleted)
+        const result = hostApplyEdit(live, op, theme)
+        elements = result.elements
+        detail.changed = result.detail.changed
+        detail.matched = result.detail.matched
+        detail.removed = result.detail.removed
+        detail.added = result.detail.added
+        if (typeof result.detail.rerouted === 'number') detail.rerouted = result.detail.rerouted
+      } else if (op.kind === 'images') {
+        for (const fileEntry of op.files ?? []) {
+          if (fileEntry?.id) files[fileEntry.id] = fileEntry
+        }
+        const added = hostImageElements(op.placements ?? [])
+        elements = [...elements, ...added]
+        detail.added = added.length
+      } else if (op.kind === 'clear') {
+        elements = []
+      }
+      const nextScene = {
+        ...baseScene,
+        type: 'excalidraw',
+        version: 2,
+        source: baseScene.source ?? 'dsh-excalidraw-canvas',
+        elements,
+        files,
+      }
+      await writeDocument(identity.file, nextScene)
+      return { answered: true, applied: true, detail, background: true }
+    } catch (error) {
+      detail.error = String(error?.message ?? error)
+      return { answered: true, applied: false, detail, background: true }
+    }
+  }
+
   const dispatch = async (canvas, op, timeoutMs, session) => {
     const identity = identityOf({ name: canvas, session })
-    const id = enqueue(identity.key, op)
+    if (isPanelActive(identity.key)) {
+      const id = enqueue(identity.key, op)
+      requestOpen(identity)
+      const outcome = await waitForApply(identity.key, [id], timeoutMs)
+      if (outcome.answered === true) return outcome
+      // Panel closed mid-flight: drop the unanswered queue entry and finish on Host.
+      settle(identity.key, [id], { applied: false, detail: null })
+    }
+    const outcome = await applyOnHost(identity, op)
     requestOpen(identity)
-    return waitForApply(identity.key, [id], timeoutMs)
+    return outcome
   }
 
   ctx.effect(() => ctx.tools.register(defineTool({
@@ -1590,7 +1679,7 @@ export async function apply(ctx, config) {
     name: 'excalidraw_export',
     description:
       'Export a canvas next to its document as PNG or SVG, for embedding in documents or chat. '
-      + 'Requires the Excalidraw panel to be open; the browser renders the image.',
+      + 'Uses the open Excalidraw panel when active, or renders automatically in the background via headless Chrome.',
     parameters: {
       name: { type: 'string', required: true, description: 'Canvas name without the extension.' },
       format: { type: 'string', required: true, enum: ['png', 'svg'], description: 'Image format.' },
@@ -1620,20 +1709,44 @@ export async function apply(ctx, config) {
       if (!document.exists) throw new Error(`canvas "${canvas}" does not exist`)
       const identity = target
       identity.session = exec?.agent?.session?.id ?? null
+      const format = args.format === 'svg' ? 'svg' : 'png'
       const scale = Math.min(4, Math.max(1, Math.round(args.scale ?? 2)))
-      const id = enqueue(identity.key, { kind: 'export', format: args.format, scale })
-      requestOpen(identity)
-      const outcome = await waitForApply(identity.key, [id], config.exportTimeoutMs)
-      if (outcome.applied !== true) {
+      const quality = format === 'png' ? ` at ${scale}x` : ''
+
+      // Fast path: if the browser panel is actively open on this canvas, let it export.
+      if (isPanelActive(identity.key)) {
+        const id = enqueue(identity.key, { kind: 'export', format, scale })
+        requestOpen(identity)
+        const outcome = await waitForApply(identity.key, [id], config.exportTimeoutMs)
+        if (outcome.applied === true) {
+          return { exported: true, summary: `Exported canvas "${canvas}" as ${format.toUpperCase()}${quality} beside its document.` }
+        }
+        settle(identity.key, [id], { applied: false, detail: null })
+      }
+
+      // Background fallback: render directly via headless Chrome using bundled client + fonts.
+      const rendered = await exportSceneHeadless({
+        scene: document.scene,
+        format,
+        scale,
+        packageDir: PACKAGE_DIR,
+        timeoutMs: config.exportTimeoutMs,
+      })
+      if (rendered.ok === true) {
+        const outDir = dirname(identity.file)
+        const outFile = join(outDir, `${canvas}.${format}`)
+        await mkdir(outDir, { recursive: true })
+        await writeFile(outFile, rendered.bytes)
         return {
-          exported: false,
-          summary: outcome.answered === true
-            ? `The panel could not render canvas "${canvas}": ${outcome.detail?.error ?? 'unknown error'}.`
-            : `Open the Excalidraw panel on canvas "${canvas}" and run excalidraw_export again: the browser renders the image.`,
+          exported: true,
+          summary: `Exported canvas "${canvas}" as ${format.toUpperCase()}${quality} beside its document (rendered in background).`,
         }
       }
-      const quality = args.format === 'png' ? ` at ${scale}x` : ''
-      return { exported: true, summary: `Exported canvas "${canvas}" as ${args.format.toUpperCase()}${quality} beside its document.` }
+
+      return {
+        exported: false,
+        summary: `Could not export canvas "${canvas}" in background (${rendered.reason}). Open the Excalidraw panel or set EXCALIDRAW_CHROME_PATH and retry.`,
+      }
     },
   })), 'dsh-excalidraw-canvas: export tool')
 }

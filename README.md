@@ -77,6 +77,8 @@ profile's own `cordis.patch.yml` can override its config, for example
 | `src/client/` | Browser half: the panel, tab-type registration, scene building |
 | `lib/client.js` | Built browser bundle (`scripts/build.mjs`) |
 | `lib/host-runtime.js` | Vendored `defineTool` + config schema (`scripts/build-host.mjs`) |
+| `lib/host-diagram.js` | Pure-Node diagram engine bundle for background execution when no panel is open |
+| `src/host/` | Pure-Node Excalidraw v2 shim + zero-dependency headless Chrome PNG/SVG exporter |
 | `assets/fonts/` | Excalidraw's handwriting fonts, served by the Host |
 | `locale/`, `icon.svg`, `docs/DETAIL.md` | Plugin Manager metadata |
 | `skills/excalidraw-diagrams.md` | Authoring guide, registered at runtime as the `excalidraw-diagrams` skill |
@@ -89,6 +91,7 @@ npm run build           # client bundle + host runtime
 npm run check:layout    # layout & geometry self-check (all 15 layouts + groups)
 npm run check:selection # selection expansion self-check
 npm run check:mermaid   # Mermaid parser self-check (8 diagram types)
+npm run check:headless  # background Host draw/edit/mermaid/export self-check
 ```
 
 Then install the directory from DSH: **Plugins → Add plugin**, or point
@@ -104,12 +107,22 @@ Then install the directory from DSH: **Plugins → Add plugin**, or point
 | `applyTimeoutMs` | `8000` | How long a tool call waits for the open panel to apply |
 | `exportTimeoutMs` | `20000` | How long an export waits for the browser to render |
 
-## How the two halves talk
+## How the two halves talk (and background execution)
 
-The Host owns the documents and an in-memory queue of pending operations. The
-panel polls that queue, applies each operation through the Excalidraw API, saves,
-and acknowledges. A tool call reports "drawn" when the panel is open and "queued"
-when it is not; a queued operation survives until the canvas is opened.
+When the Excalidraw panel is actively open on the target canvas (detected from
+its 1s `/api/ops` heartbeat), the Host dispatches operations to the live editor
+so manual edits and the undo stack stay intact.
+
+When the panel is **closed** (or in CLI / subagent / background mode), the Host
+does **not** stall or leave operations stuck in a queue:
+- `excalidraw_draw`, `excalidraw_mermaid`, `excalidraw_edit`, and
+  `excalidraw_add_images` run directly on the Host in pure Node.js (~10ms via
+  `lib/host-diagram.js`) and write the valid `.excalidraw` v2 document
+  atomically to disk, while still signalling the sidebar to open it if a
+  browser is attached.
+- `excalidraw_export` automatically falls back to local headless
+  Chrome/Chromium (reusing the bundled `lib/client.js` and offline fonts;
+  override the binary path with `EXCALIDRAW_CHROME_PATH`).
 
 Canvas files are ordinary `.excalidraw` documents: they open in excalidraw.com,
 the VS Code extension, or Obsidian.
@@ -202,7 +215,10 @@ error. No heavy Mermaid renderer is bundled (~3.4 MiB saved).
 
 ## Limits
 
-- Nothing is applied in the background; exports need the panel open.
+- Background `excalidraw_export` (when no browser panel is open) uses a local
+  Chrome/Chromium/Edge binary if installed (or `EXCALIDRAW_CHROME_PATH`); all
+  scene write/read/edit/Mermaid/image tools run in pure Node.js with no browser
+  required.
 - PNG exports render at 2x by default (the panel button and `excalidraw_export`);
   pass `scale: 1–4` for a different multiplier. A 1x PNG is one pixel per scene
   unit, which is why a hand drawing can look soft.

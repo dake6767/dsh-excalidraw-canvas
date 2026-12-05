@@ -6,7 +6,11 @@
  * @module dsh-excalidraw-canvas/client
  */
 import excalidrawCss from '@excalidraw/excalidraw/index.css'
+import { exportToBlob, exportToSvg, restoreElements } from '@excalidraw/excalidraw'
 import { useEffect, useState } from 'react'
+
+/** Headless export helpers reused by the Host when no browser panel is open. */
+export const headlessExporters = { exportToBlob, exportToSvg, restoreElements }
 import { canvasApi } from './api.js'
 import { CanvasIcon } from './icons.jsx'
 import { PANEL_CSS } from './styles.js'
