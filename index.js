@@ -38,7 +38,8 @@ const PACKAGE_DIR = dirname(fileURLToPath(import.meta.url))
 const FONT_DIR = join(PACKAGE_DIR, 'assets', 'fonts')
 const NAME_PATTERN = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,63}$/u
 const SHAPES = ['rect', 'round', 'ellipse', 'diamond', 'text']
-const COLORS = ['blue', 'green', 'red', 'yellow', 'violet', 'orange', 'teal', 'gray', 'white']
+const COLORS = ['blue', 'green', 'red', 'yellow', 'violet', 'orange', 'teal', 'gray', 'white',
+  'tintBlue', 'tintOrange', 'tintGreen', 'tintViolet', 'tintGray']
 const MAX_BODY_BYTES = 32 * 1024 * 1024
 
 /** A failure that carries the HTTP status the route answers with. */
@@ -1033,6 +1034,44 @@ export async function apply(ctx, config) {
         type: 'integer',
         description: 'Grid width for layout "matrix"; defaults to the square root of the node count.',
       },
+      groups: {
+        type: 'array',
+        description: 'Labelled bands that hold nodes, for an architecture or swimlane diagram: each band is a '
+          + 'tinted rectangle drawn behind its chips, its chips are laid out on a grid inside it, and the bands stack '
+          + 'vertically. The band and its chips share one Excalidraw group, so dragging any of them in the editor moves '
+          + 'the whole band. An arrow may point at "group:<id>" to land on the band itself. Nodes in a band do not need '
+          + 'x/y; give a band x/y only to place the whole band by hand.',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            id: { type: 'string', required: true, description: 'Band id, referenced as "group:<id>" by arrows.' },
+            label: { type: 'string', description: 'Heading shown at the top-left of the band.' },
+            children: {
+              type: 'array',
+              required: true,
+              items: { type: 'string' },
+              description: 'Node ids inside the band, in reading order.',
+            },
+            columns: {
+              type: 'integer',
+              description: 'Chips per row inside the band; defaults to one row.',
+            },
+            width: {
+              type: 'number',
+              description: 'Explicit band width. Without one, every band in the diagram takes the widest band\'s '
+                + 'width, so the stack lines up.',
+            },
+            color: {
+              type: 'string',
+              enum: ['tintBlue', 'tintOrange', 'tintGreen', 'tintViolet', 'tintGray'],
+              description: 'Pale fill of the band; defaults to tintGray.',
+            },
+            x: { type: 'number', description: 'Explicit band x in scene coordinates.' },
+            y: { type: 'number', description: 'Explicit band y in scene coordinates.' },
+          },
+        },
+      },
       animate: {
         type: 'boolean',
         description: 'Write excalidraw-animate order metadata: title first, then one wave per rank, then the '
@@ -1058,7 +1097,12 @@ export async function apply(ctx, config) {
     },
     async execute(args, exec) {
       const { name: canvas } = resolveTarget(ctx, config, { name: args.name, session: exec?.agent?.session?.id })
+      // An arrow may point at a node or at a band, so both names are legal.
       const ids = new Set(args.nodes.map(node => node.id))
+      for (const group of args.groups ?? []) {
+        ids.add(group.id)
+        ids.add(`group:${group.id}`)
+      }
       for (const edge of args.edges ?? []) {
         if (!ids.has(edge.from) && !(args.mode === 'merge')) throw new Error(`edge references unknown node "${edge.from}"`)
         if (!ids.has(edge.to) && !(args.mode === 'merge')) throw new Error(`edge references unknown node "${edge.to}"`)
@@ -1070,6 +1114,7 @@ export async function apply(ctx, config) {
         style: args.style ?? null,
         layout: args.layout ?? 'flow',
         ...(args.columns === undefined ? {} : { columns: args.columns }),
+        ...((args.groups ?? []).length === 0 ? {} : { groups: args.groups }),
         animate: args.animate === true,
         ...(args.animateDuration === undefined ? {} : { animateDuration: args.animateDuration }),
         title: args.title ?? null,

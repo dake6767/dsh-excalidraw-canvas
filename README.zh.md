@@ -139,6 +139,17 @@ Excalidraw API 执行、保存、回执。面板开着时工具报「已画好�
 菱形只用于单行的是/否判断、分支箭头标「是」「否」、`direction` 怎么选，以及
 画 → 导出 → `read_image` 自检的循环。宿主会把它注册成运行时技能，agent 自动拿到。
 
+## 层带（groups）
+
+`excalidraw_draw` 的 `groups` 专门画上班真要画的那种分层图：每个带子是一块淡色矩形，画在 chip 后面，
+尺寸由 chip 撑出来，标题在左上角；多个带子共享最宽的那条宽度，整摞才对得齐。带子里的 chip 默认白底，
+箭头可以直接指向 `group:<id>` 落在带子边上；带子和它的 chip 是同一个 Excalidraw 分组，拖任意一个整体移动。
+
+```json
+groups: [{ "id": "ingest", "label": "数据接入层", "color": "tintGreen", "columns": 4,
+           "children": ["g1", "g2", "g3", "g4"] }]
+```
+
 ## Mermaid 输入
 
 `excalidraw_mermaid` 直接吃粘贴进来的块：`flowchart`/`graph`，`[]` `()` `(())` `{}` `[(db)]`

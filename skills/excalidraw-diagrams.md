@@ -15,7 +15,7 @@ and whether the picture survives being looked at.
 
 | Tool | Use it for |
 |---|---|
-| `excalidraw_draw` | A new diagram, or a full redraw (`mode: replace`) / addition (`mode: merge`) |
+| `excalidraw_draw` | A new diagram, or a full redraw (`mode: replace`) / addition (`mode: merge`); `groups` draws labelled bands for an architecture |
 | `excalidraw_mermaid` | A pasted Mermaid `flowchart`/`graph`: parsed on the Host, so an unsupported type is refused instead of half-drawn |
 | `excalidraw_read` | Learn the current nodes, ids, labels, and arrows before editing |
 | `excalidraw_edit` | Rename, move, resize, recolor, delete, add nodes/arrows, set `fontSize`, or `reroute: true` after a resize. An added arrow may name an element already on the canvas; it binds to that shape's real edge |
@@ -125,6 +125,35 @@ A pasted Mermaid block belongs to `excalidraw_mermaid`, which reads `flowchart`/
 `{}` diamond, `[(db)]` a teal store), `-->`, `---`, `-.->`, and `|edge label|`.
 A `sequenceDiagram` (lifelines), `classDiagram`, `stateDiagram` or `mindmap` is
 refused by name — draw those by hand with `excalidraw_draw`.
+
+## Bands: when the idea is a stack of layers
+
+An architecture, a swimlane or a system diagram is layers, not a flow. Pass
+`groups` instead of hand-placing boxes:
+
+```json
+groups: [
+  { id: "access", label: "网络接入层", color: "tintOrange", children: ["gw", "lb", "ssl"] },
+  { id: "ingest", label: "数据接入层", color: "tintGreen", columns: 4, children: ["g1", "g2", "g3", "g4"] }
+]
+```
+
+- Each band is a pale rectangle drawn **behind** its chips, sized from them, with
+  its label at the top-left. Bands stack vertically and share the widest band's
+  width, so the stack lines up; give a band `width` to pin one.
+- Chips inside a band default to **white** fill: the band supplies the tint, the
+  chip supplies the content. Set a chip's `color` only to mark something special
+  (a hot path, a queue).
+- An arrow may point at a band: `{ from: "roles", to: "access" }` lands on the
+  band's edge. Use this for "traffic enters this layer", and point at a chip when
+  the edge is specific.
+- The band and its chips share one Excalidraw group, so dragging any part of it in
+  the panel moves the whole band.
+- No nesting: a band takes chips, not other bands. Two levels of containers read
+  worse than one.
+
+Reach for `groups` when the reader is meant to accept a *layering*; reach for
+`layout: "flow"` when they are meant to follow a *path*.
 
 ## Composition
 

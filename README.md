@@ -139,6 +139,20 @@ The method is adapted from the community skill
 layout ideas for the roadmap come from
 [axtonliu/axton-obsidian-visual-skills](https://github.com/axtonliu/axton-obsidian-visual-skills) (MIT).
 
+## Bands
+
+`excalidraw_draw` takes `groups` for the layer-stack diagram people actually
+draw at work: each band is a pale rectangle drawn behind its chips, sized from
+them, labelled at the top-left, and the bands share the widest one's width so the
+stack lines up. Chips inside a band default to white; an arrow can point at
+`group:<id>` to land on the band itself; and the band plus its chips form one
+Excalidraw group, so dragging any of them moves the whole band.
+
+```json
+groups: [{ "id": "ingest", "label": "数据接入层", "color": "tintGreen", "columns": 4,
+           "children": ["g1", "g2", "g3", "g4"] }]
+```
+
 ## Mermaid input
 
 `excalidraw_mermaid` takes a pasted block and draws it: `flowchart`/`graph` with

@@ -21,6 +21,13 @@ export const PALETTE = {
   teal: { fill: '#99e9f2', stroke: '#0c8599' },
   gray: { fill: '#e9ecef', stroke: '#868e96' },
   white: { fill: '#ffffff', stroke: '#1e1e1e' },
+  // Pale enough that a chip drawn inside keeps its own contrast: these exist for
+  // `groups`, the labelled bands of an architecture diagram.
+  tintBlue: { fill: '#e7f5ff', stroke: '#74c0fc' },
+  tintOrange: { fill: '#fff4e6', stroke: '#ffa94d' },
+  tintGreen: { fill: '#ebfbee', stroke: '#8ce99a' },
+  tintViolet: { fill: '#f3f0ff', stroke: '#9775fa' },
+  tintGray: { fill: '#f1f3f5', stroke: '#ced4da' },
 }
 
 /** Gap between two nodes of one rank, and between ranks. */
@@ -129,6 +136,7 @@ function ranksOf(nodes, edges) {
  * @returns node id to `{ x, y, width, height }`, already normalised to the origin.
  */
 export function layoutNodes(spec) {
+  if ((spec.groups ?? []).length > 0) return groupLayout(spec).boxes
   const layout = spec.layout ?? 'flow'
   const boxes = layout === 'tree' ? treeLayout(spec)
     : layout === 'radial' ? radialLayout(spec)
@@ -146,6 +154,137 @@ export function layoutNodes(spec) {
     if (placedY !== undefined) box.y = placedY
   }
   return boxes
+}
+
+/**
+ * Padding inside a band, the strip reserved for its label, and the space
+ * between bands and between the chips inside one.
+ */
+const BAND_PAD = 24
+const BAND_HEAD = 34
+const BAND_GAP = 44
+const BAND_GAP_X = 30
+const BAND_GAP_Y = 22
+
+/**
+ * Lay out grouped bands.
+ *
+ * Each group is a labelled rectangle drawn behind its children: its chips are
+ * placed on a grid inside it, the band is sized from them, and the bands stack
+ * vertically. Chips carry the band in `groupIds`, so the editor moves a whole
+ * band when any of it is dragged; an arrow may point at `group:<id>` and lands
+ * on the band's edge.
+ * @param spec - `{ nodes, groups }`.
+ * @returns `{ boxes, bands }`, both keyed by id.
+ */
+function groupLayout(spec) {
+  const nodes = spec.nodes ?? []
+  const groups = spec.groups ?? []
+  const byId = new Map(nodes.map(node => [node.id, node]))
+  const boxes = new Map()
+  const bands = new Map()
+  const owned = new Set()
+  let cursorY = 0
+  // Bands in one diagram read as a stack, so they share the widest natural width
+  // unless a caller pins one. Compute the chips and the natural band first, then
+  // widen the band and centre its chips.
+  const laidOut = []
+  for (const group of groups) {
+    const kids = (group.children ?? []).map(id => byId.get(id)).filter(node => node !== undefined)
+    if (kids.length === 0) continue
+    for (const kid of kids) owned.add(kid.id)
+    const columns = Math.max(1, Math.min(group.columns ?? kids.length, 6))
+    const sizes = kids.map(kid => sizeOf(kid))
+    const columnWidths = new Array(columns).fill(0)
+    const rowHeights = []
+    kids.forEach((kid, index) => {
+      const column = index % columns
+      const row = Math.floor(index / columns)
+      columnWidths[column] = Math.max(columnWidths[column], sizes[index].width)
+      rowHeights[row] = Math.max(rowHeights[row] ?? 0, sizes[index].height)
+    })
+    const rows = Math.ceil(kids.length / columns)
+    const innerWidth = columnWidths.reduce((sum, width) => sum + width, 0) + BAND_GAP_X * (columns - 1)
+    const innerHeight = rowHeights.reduce((sum, height) => sum + height, 0) + BAND_GAP_Y * (rows - 1)
+    kids.forEach((kid, index) => {
+      const column = index % columns
+      const row = Math.floor(index / columns)
+      const x = BAND_PAD
+        + columnWidths.slice(0, column).reduce((sum, width) => sum + width + BAND_GAP_X, 0)
+        + (columnWidths[column] - sizes[index].width) / 2
+      const y = cursorY + BAND_HEAD + BAND_PAD
+        + rowHeights.slice(0, row).reduce((sum, height) => sum + height + BAND_GAP_Y, 0)
+        + (rowHeights[row] - sizes[index].height) / 2
+      boxes.set(kid.id, { x, y, width: sizes[index].width, height: sizes[index].height })
+    })
+    const bandHeight = BAND_HEAD + innerHeight + BAND_PAD * 2
+    laidOut.push({ group, kids, innerWidth, y: cursorY, height: bandHeight })
+    bands.set(`group:${group.id}`, { x: 0, y: cursorY, width: innerWidth + BAND_PAD * 2, height: bandHeight })
+    cursorY += bandHeight + BAND_GAP
+  }
+  const pinnedWidth = groups.map(group => group.width).find(width => typeof width === 'number' && Number.isFinite(width))
+  const sharedWidth = pinnedWidth ?? laidOut.reduce((widest, entry) => Math.max(widest, entry.innerWidth), 0) + BAND_PAD * 2
+  for (const entry of laidOut) {
+    const band = bands.get(`group:${entry.group.id}`)
+    const width = typeof entry.group.width === 'number' && Number.isFinite(entry.group.width)
+      ? entry.group.width
+      : sharedWidth
+    band.width = width
+    // Centre the chips inside the widened band.
+    const slack = (width - (entry.innerWidth + BAND_PAD * 2)) / 2
+    if (slack > 0) {
+      for (const kid of entry.kids) {
+        const box = boxes.get(kid.id)
+        if (box !== undefined) box.x += slack
+      }
+    }
+  }
+  // Nodes the groups do not mention still belong on the canvas.
+  let looseX = 0
+  for (const node of nodes) {
+    if (owned.has(node.id)) continue
+    const size = sizeOf(node)
+    boxes.set(node.id, { x: looseX, y: cursorY + BAND_HEAD, width: size.width, height: size.height })
+    looseX += size.width + BAND_GAP_X
+  }
+  // An explicit position on a chip overrides its cell but does not resize its
+  // band: the band is the frame the author asked for.
+  for (const node of nodes) {
+    const box = boxes.get(node.id)
+    if (box === undefined) continue
+    if (typeof node.x === 'number' && Number.isFinite(node.x)) box.x = node.x
+    if (typeof node.y === 'number' && Number.isFinite(node.y)) box.y = node.y
+  }
+  // An explicit position on a group moves the whole band.
+  for (const group of groups) {
+    const band = bands.get(`group:${group.id}`)
+    if (band === undefined) continue
+    const dx = typeof group.x === 'number' && Number.isFinite(group.x) ? group.x - band.x : 0
+    const dy = typeof group.y === 'number' && Number.isFinite(group.y) ? group.y - band.y : 0
+    if (dx === 0 && dy === 0) continue
+    band.x += dx
+    band.y += dy
+    for (const id of group.children ?? []) {
+      const box = boxes.get(id)
+      if (box !== undefined) {
+        box.x += dx
+        box.y += dy
+      }
+    }
+  }
+  for (const box of bands.values()) {
+    // A band in the gutter would be clipped: start the whole diagram at 0,0.
+    for (const inner of boxes.values()) {
+      inner.x -= box.x
+      inner.y -= box.y
+    }
+    for (const other of bands.values()) {
+      other.x -= box.x
+      other.y -= box.y
+    }
+    break
+  }
+  return { boxes, bands }
 }
 
 /**
@@ -638,7 +777,15 @@ function crossings(boxes, axis, at, from, to, skip) {
  * @returns Excalidraw skeletons.
  */
 function skeletonsOf(spec, theme, offset, taken) {
-  const boxes = layoutNodes(spec)
+  const grouped = (spec.groups ?? []).length > 0 ? groupLayout(spec) : null
+  const boxes = grouped === null ? new Map(layoutNodes(spec)) : new Map(grouped.boxes)
+  const bandBoxes = grouped === null ? new Map() : grouped.bands
+  for (const [id, box] of bandBoxes) boxes.set(id, box)
+  // Which band a chip belongs to, so every member can share one Excalidraw group.
+  const ownerOf = new Map()
+  for (const group of spec.groups ?? []) {
+    for (const id of group.children ?? []) ownerOf.set(id, `group:${group.id}`)
+  }
   const { ranks, back } = ranksOf(spec.nodes ?? [], spec.edges ?? [])
   const ink = inkOf(theme)
   // Animation is a hint for excalidraw-animate, carried in customData: the
@@ -687,6 +834,48 @@ function skeletonsOf(spec, theme, offset, taken) {
       height: box.height,
     }
   }
+  for (const group of spec.groups ?? []) {
+    const band = bandBoxes.get(`group:${group.id}`)
+    if (band === undefined) continue
+    const id = uniqueId(`group:${group.id}`)
+    idMap.set(`group:${group.id}`, id)
+    shapes.set(`group:${group.id}`, 'rect')
+    const tint = PALETTE[group.color] ?? PALETTE.tintGray
+    const groupId = `group:${group.id}`
+    skeletons.push({
+      id,
+      type: 'rectangle',
+      x: sceneCoord(`group:${group.id}`, 'x', band.x),
+      y: sceneCoord(`group:${group.id}`, 'y', band.y),
+      width: band.width,
+      height: band.height,
+      strokeColor: tint.stroke,
+      backgroundColor: tint.fill,
+      fillStyle: 'solid',
+      strokeWidth: 2,
+      strokeStyle: 'solid',
+      roughness: spec.style === 'clean' ? 0 : 1,
+      groupIds: [groupId],
+      boundElements: [],
+      roundness: { type: 3 },
+    })
+    if (group.label !== undefined && group.label !== '') {
+      skeletons.push({
+        id: uniqueId(`${groupId}:label`),
+        type: 'text',
+        x: sceneCoord(`group:${group.id}`, 'x', band.x) + 16,
+        y: sceneCoord(`group:${group.id}`, 'y', band.y) + 10,
+        strokeColor: ink,
+        text: group.label,
+        fontSize: 15,
+        fontFamily: 2,
+        textAlign: 'left',
+        verticalAlign: 'top',
+        groupIds: [groupId],
+        boundElements: [],
+      })
+    }
+  }
   for (const node of spec.nodes ?? []) {
     const box = boxes.get(node.id)
     if (box === undefined) continue
@@ -694,7 +883,7 @@ function skeletonsOf(spec, theme, offset, taken) {
     idMap.set(node.id, id)
     const shape = node.shape ?? 'rect'
     shapes.set(node.id, shape)
-    const accent = PALETTE[node.color] ?? PALETTE.gray
+    const accent = PALETTE[node.color] ?? (ownerOf.has(node.id) ? PALETTE.white : PALETTE.gray)
     const base = {
       id,
       x: sceneCoord(node.id, 'x', box.x),
@@ -703,6 +892,7 @@ function skeletonsOf(spec, theme, offset, taken) {
       backgroundColor: shape === 'text' ? 'transparent' : accent.fill,
       fillStyle: 'solid',
       ...(animate === null ? {} : { customData: { animate: orderOf(ranks.get(node.id) ?? 0, 2) } }),
+      ...(ownerOf.has(node.id) ? { groupIds: [ownerOf.get(node.id)] } : {}),
       strokeWidth: shape === 'text' ? 1 : 2,
       // 'clean' is the modern idiom: crisp edges. Anything else keeps the
       // hand-drawn wobble, which is the default a panel user already knows.
@@ -736,7 +926,7 @@ function skeletonsOf(spec, theme, offset, taken) {
     contentMaxX = Math.max(contentMaxX, box.x + box.width + offset.x)
     contentMaxY = Math.max(contentMaxY, box.y + box.height + offset.y)
   }
-  const sceneBoxes = new Map([...boxes.entries()].map(([id, box]) => [id, {
+  const sceneBoxes = new Map([...boxes.entries()].filter(([id]) => !String(id).startsWith('group:')).map(([id, box]) => [id, {
     x: box.x + offset.x,
     y: box.y + offset.y,
     width: box.width,
@@ -745,11 +935,15 @@ function skeletonsOf(spec, theme, offset, taken) {
   const skipFor = edge => new Set([edge.from, edge.to])
   const verticalFlow = spec.direction !== 'LR'
   let laneDepth = 0
+  // `from: "roles"` and `from: "group:roles"` mean the same band, so an agent can
+  // point an arrow at a band without knowing how its id is spelled.
+  const aliasOf = new Map((spec.groups ?? []).map(group => [group.id, `group:${group.id}`]))
+  const targetOf = id => aliasOf.get(id) ?? id
   for (const edge of spec.edges ?? []) {
-    const from = idMap.get(edge.from) ?? edge.from
-    const to = idMap.get(edge.to) ?? edge.to
-    const startBox = sceneBox(edge.from)
-    const endBox = sceneBox(edge.to)
+    const from = idMap.get(targetOf(edge.from)) ?? edge.from
+    const to = idMap.get(targetOf(edge.to)) ?? edge.to
+    const startBox = sceneBox(targetOf(edge.from))
+    const endBox = sceneBox(targetOf(edge.to))
     const skeleton = {
       id: uniqueId(`edge:${edge.from}->${edge.to}`),
       type: 'arrow',
@@ -770,7 +964,7 @@ function skeletonsOf(spec, theme, offset, taken) {
       const isBack = !isLoop && back.has(`${edge.from}\u0000${edge.to}`)
       if (isLoop) {
         // A loop leaves and returns to the same side, so it is drawn unbound.
-        const anchor = boundaryPoint(startBox, { x: startBox.x + startBox.width, y: startBox.y }, shapes.get(edge.from))
+        const anchor = boundaryPoint(startBox, { x: startBox.x + startBox.width, y: startBox.y }, shapes.get(targetOf(edge.from)))
         const reach = 54
         skeleton.x = anchor.x
         skeleton.y = anchor.y
@@ -779,7 +973,7 @@ function skeletonsOf(spec, theme, offset, taken) {
         skeleton.end = undefined
         skeleton.startArrowhead = null
         skeleton.endArrowhead = edge.arrow === 'none' ? null : 'arrow'
-      } else if (isBack && ranks.get(edge.to) <= ranks.get(edge.from)) {
+      } else if (isBack && ranks.get(targetOf(edge.to)) <= ranks.get(targetOf(edge.from))) {
         // One outside lane per back edge, clear of every box in the diagram.
         laneDepth += 1
         const startCentre = centreOf(startBox)
@@ -798,8 +992,8 @@ function skeletonsOf(spec, theme, offset, taken) {
             return { direction, laneX, cost: exitCost + entryCost }
           }).sort((left, right) => left.cost - right.cost)
           const laneX = sides[0].laneX
-          const exit = boundaryPoint(startBox, { x: laneX, y: startCentre.y }, shapes.get(edge.from))
-          const entry = boundaryPoint(endBox, { x: laneX, y: endCentre.y }, shapes.get(edge.to))
+          const exit = boundaryPoint(startBox, { x: laneX, y: startCentre.y }, shapes.get(targetOf(edge.from)))
+          const entry = boundaryPoint(endBox, { x: laneX, y: endCentre.y }, shapes.get(targetOf(edge.to)))
           skeleton.x = exit.x
           skeleton.y = exit.y
           skeleton.points = [
@@ -810,8 +1004,8 @@ function skeletonsOf(spec, theme, offset, taken) {
           ]
         } else {
           const laneY = contentMaxY + BACK_EDGE_LANE * laneDepth
-          const exit = boundaryPoint(startBox, { x: startCentre.x, y: laneY }, shapes.get(edge.from))
-          const entry = boundaryPoint(endBox, { x: endCentre.x, y: laneY }, shapes.get(edge.to))
+          const exit = boundaryPoint(startBox, { x: startCentre.x, y: laneY }, shapes.get(targetOf(edge.from)))
+          const entry = boundaryPoint(endBox, { x: endCentre.x, y: laneY }, shapes.get(targetOf(edge.to)))
           skeleton.x = exit.x
           skeleton.y = exit.y
           skeleton.points = [
@@ -826,8 +1020,8 @@ function skeletonsOf(spec, theme, offset, taken) {
       } else {
         const startCentre = centreOf(startBox)
         const endCentre = centreOf(endBox)
-        const from = boundaryPoint(startBox, endCentre, shapes.get(edge.from))
-        const to = boundaryPoint(endBox, startCentre, shapes.get(edge.to))
+        const from = boundaryPoint(startBox, endCentre, shapes.get(targetOf(edge.from)))
+        const to = boundaryPoint(endBox, startCentre, shapes.get(targetOf(edge.to)))
         skeleton.x = from.x
         skeleton.y = from.y
         skeleton.points = [[0, 0], [to.x - from.x, to.y - from.y]]

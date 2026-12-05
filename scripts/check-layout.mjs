@@ -15,6 +15,13 @@ export function convertToExcalidrawElements(skeletons) {
   const out = []
   for (const skeleton of skeletons) {
     const element = { ...skeleton, width: skeleton.width ?? 120, height: skeleton.height ?? 60, isDeleted: false }
+    // A bare text skeleton (a band label) is measured from its string by the real
+    // converter too; leaving the default box makes it look like it overlaps.
+    if (skeleton.type === 'text' && skeleton.text !== undefined && skeleton.height === undefined) {
+      const fontSize = skeleton.fontSize ?? 20
+      element.width = String(skeleton.text).length * fontSize * 0.55
+      element.height = fontSize * 1.25
+    }
     // The real converter resolves start/end ids into bindings, and only for the
     // elements in this batch — the stub has to do the same or a batch-external
     // edge looks bound here while being unbound in the browser.
@@ -383,6 +390,48 @@ try {
     }
   }
 
+  // A group is a labelled band: it must wrap its chips, keep a strip for the
+  // label, and share one Excalidraw group with them so a drag moves the band.
+  const banded = buildDiagram({
+    groups: [
+      { id: 'roles', label: '用户角色', children: ['a1', 'a2'], color: 'tintBlue' },
+      { id: 'edge', label: '网络接入层', children: ['b1', 'b2', 'b3'], color: 'tintOrange' },
+      { id: 'ingest', label: '数据接入层', children: ['c1', 'c2', 'c3', 'c4'], columns: 2 },
+    ],
+    nodes: [
+      { id: 'a1', label: '数据源', shape: 'ellipse' }, { id: 'a2', label: '业务系统', shape: 'ellipse' },
+      { id: 'b1', label: 'API 网关' }, { id: 'b2', label: '负载均衡' }, { id: 'b3', label: 'SSL 终端' },
+      { id: 'c1', label: '数据采集' }, { id: 'c2', label: '实时处理' },
+      { id: 'c3', label: '批量导入' }, { id: 'c4', label: '数据验证' },
+    ],
+    edges: [{ from: 'roles', to: 'edge', label: 'HTTPS' }, { from: 'edge', to: 'ingest' }],
+  }, 'light')
+  const bandOf = id => banded.find(element => element.id === `group:${id}`)
+  const chipsOf = id => banded.filter(element => (element.groupIds ?? []).includes(`group:${id}`)
+    && !String(element.id).startsWith('group:'))
+  const labelOf = id => banded.find(element => element.id === `group:${id}:label`)
+  for (const [id, count] of [['roles', 2], ['edge', 3], ['ingest', 4]]) {
+    const band = bandOf(id)
+    if (band === undefined) throw new Error(`band ${id} was not drawn`)
+    const chips = chipsOf(id)
+    if (chips.length !== count) throw new Error(`band ${id} has ${chips.length} chips, expected ${count}`)
+    for (const chip of chips) {
+      if (chip.x < band.x || chip.y < band.y
+        || chip.x + chip.width > band.x + band.width || chip.y + chip.height > band.y + band.height) {
+        throw new Error(`chip ${chip.id} escapes band ${id}`)
+      }
+    }
+    const label = labelOf(id)
+    if (label === undefined) throw new Error(`band ${id} has no label`)
+    if (label.y + (label.height ?? 0) > Math.min(...chips.map(chip => chip.y)) + 1) {
+      throw new Error(`band ${id} label overlaps its chips`)
+    }
+    if (!(band.backgroundColor ?? '').startsWith('#')) throw new Error(`band ${id} has no tint`)
+  }
+  const bandArrows = banded.filter(element => element.type === 'arrow'
+    && String(element.startBinding?.elementId ?? '').startsWith('group:'))
+  if (bandArrows.length < 2) throw new Error(`an arrow did not bind to a band: ${bandArrows.length} of 2`)
+
   // Moving a box must move its label, or the text stays where the box was.
   const moved = applyEdit(baseScene, {
     edits: [{ id: 'left', x: 900, y: 400, width: 300 }],
@@ -401,6 +450,7 @@ try {
 
   console.log(`layout ok: ${values.length} nodes, ${bound.length} bound arrows, LR ok, boundary + back-edge routing ok`)
   console.log('layouts ok: tree nests and spreads, radial at radius 360, timeline in order, matrix row-major, no overlaps')
+  console.log('groups ok: three bands wrap 9 chips, labels sit above them, each keeps a tint, arrows bind to the band')
   console.log('style ok: clean is rough=0, default is rough=1, handdrawn is fontFamily 1, fontSize honoured')
 } finally {
   await rm(workspace, { recursive: true, force: true })

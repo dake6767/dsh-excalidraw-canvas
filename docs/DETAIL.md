@@ -103,6 +103,17 @@ geometry of both ends after the merge, records the binding on both elements (so
 the editor keeps it attached) and skips an edge whose endpoint is not a shape.
 Without it the arrow collapsed into the top-right corner of the canvas.
 
+## Bands
+
+`groups` is a second placement mode. Each group's chips go on a grid inside it
+(`columns`, one row by default), the band is sized from them with a strip
+reserved for its label, and the bands stack. Every band then takes the widest
+natural width unless a group pins one, and its chips are re-centred. The band and
+its label are separate elements — a rect and a text — that share
+`groupIds: ["group:<id>"]` with the chips, which is what makes the editor drag
+them as one. An edge may name a group id; `targetOf` maps it to the band element
+so the binding and the geometry both land on the band.
+
 ## Layouts
 
 `excalidraw_draw` and `excalidraw_mermaid` take `layout`: `flow` (the layered
