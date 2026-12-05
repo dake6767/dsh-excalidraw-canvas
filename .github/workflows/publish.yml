@@ -32,12 +32,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+      # No `registry-url` here on purpose: it makes setup-node write an .npmrc
+      # with `_authToken=${NODE_AUTH_TOKEN}` and export a placeholder token, and
+      # npm then treats itself as token-authenticated, skips the OIDC exchange
+      # and fails the publish with a bare 404. Without a token npm reaches for
+      # the GitHub OIDC token instead, which is the whole point of this workflow.
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
-          registry-url: 'https://registry.npmjs.org'
           package-manager-cache: false
-      - run: npm ci
+      - run: unset NODE_AUTH_TOKEN NODE_AUTH_TOKEN_ALT; npm ci
 
       # lib/ is committed on purpose (a GitHub install has no build step), so the
       # published artifact must be the one in the repo. The checks bundle from
@@ -47,6 +51,19 @@ jobs:
       - run: npm run check:selection
       - run: npm run check:mermaid
 
-      # npm exchanges the OIDC token for a short-lived publish token and attaches
-      # provenance automatically (public repo + public package).
+      # Prove the run is tokenless before publishing, so a future setup-node
+      # default cannot quietly reintroduce the placeholder token.
+      - name: Confirm no npm token is configured
+        run: |
+          if [ -n "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "NODE_AUTH_TOKEN is set to a placeholder; OIDC would be skipped" >&2
+            exit 1
+          fi
+          if [ -f .npmrc ] && grep -q '_authToken' .npmrc; then
+            echo ".npmrc carries an _authToken; OIDC would be skipped" >&2
+            exit 1
+          fi
+
+      # npm exchanges the OIDC token for a short-lived publish token; no secret
+      # or token is involved on this side.
       - run: npm publish --access public
