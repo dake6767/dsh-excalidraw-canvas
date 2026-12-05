@@ -1,0 +1,51 @@
+# Publish to npm through OIDC trusted publishing: no token, no OTP.
+#
+# Setup, once:
+#   1. Publish the package manually one time (a token or `npm publish` with an
+#      OTP). npm only offers a Trusted Publisher section on a package that
+#      already exists.
+#   2. npmjs.com -> Packages -> dsh-excalidraw-canvas -> Settings ->
+#      Trusted publishing -> GitHub Actions:
+#         Organization or user: dake6767
+#         Repository:           dsh-excalidraw-canvas
+#         Workflow filename:    publish.yml
+#         Allowed actions:      Allow npm publish
+#   3. Push a tag: git tag v0.x.y && git push origin v0.x.y
+#
+# Requirements: npm >= 11.5.1, Node >= 22.14 (the runner below satisfies both),
+# GitHub-hosted runners only, and package.json "repository.url" must match this
+# repository — it does.
+name: publish
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # required for OIDC; without it npm falls back to tokens
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false
+      - run: npm ci
+
+      # lib/ is committed on purpose (a GitHub install has no build step), so the
+      # published artifact must be the one in the repo. The checks bundle from
+      # source and verify layout, selection and the Mermaid reader.
+      - run: npm run check:layout
+      - run: npm run check:selection
+      - run: npm run check:mermaid
+
+      # npm exchanges the OIDC token for a short-lived publish token and attaches
+      # provenance automatically (public repo + public package).
+      - run: npm publish --access public
