@@ -25,18 +25,15 @@ Requires DeepSeek Harness **0.2.2-rc.5** (declared as `engines.dsh`) and Node
 `>=20` to build from source. Nothing is fetched at runtime: the browser bundle is
 prebuilt and React comes from the page's module table.
 
-Install straight from GitHub — this works today, because the prebuilt bundle
-is committed:
+```sh
+dsh plugin --profile web add dsh-excalidraw-canvas@latest
+```
+
+`0.6.0` is on npm and installs without a build step; the prebuilt browser bundle
+ships inside the tarball. Installing straight from GitHub also works:
 
 ```sh
 dsh plugin --profile web add github:dake6767/dsh-excalidraw-canvas
-```
-
-The npm release is pending (`dsh-excalidraw-canvas@0.1.0` is cut and ready);
-once it is up, the same command becomes:
-
-```sh
-dsh plugin --profile web add dsh-excalidraw-canvas@latest
 ```
 
 Substitute `--profile desktop` for the desktop app profile.
@@ -55,7 +52,7 @@ From inside DSH, **Plugins → Add plugin** (the `plugin_manager` tool's
 dsh plugin --profile web add /path/to/dsh-excalidraw-canvas
 
 # A tarball built with `npm pack`
-dsh plugin --profile web add ./dsh-excalidraw-canvas-0.1.0.tgz
+dsh plugin --profile web add ./dsh-excalidraw-canvas-0.6.0.tgz
 
 # Straight from a repository
 dsh plugin --profile web add github:you/dsh-excalidraw-canvas

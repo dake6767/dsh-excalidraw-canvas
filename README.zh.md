@@ -37,16 +37,14 @@ agent：excalidraw_edit(把 "auth" 改成 "鉴权服务")
 需要 DeepSeek Harness **0.2.2-rc.5**（写在 `engines.dsh` 里），从源码构建需要 Node `>=20`。
 运行时不会下载任何东西：浏览器包是预构建的，React 取自页面的模块表。
 
-先从 GitHub 装——现在就能用，因为预构建产物已经在仓库里：
+```sh
+dsh plugin --profile web add dsh-excalidraw-canvas@latest
+```
+
+`0.6.0` 已在 npm 上，装下来不用构建，预构建的浏览器包就在 tarball 里。从 GitHub 装也行：
 
 ```sh
 dsh plugin --profile web add github:dake6767/dsh-excalidraw-canvas
-```
-
-npm 发布还在等（`dsh-excalidraw-canvas@0.1.0` 已打包就绪）；上架之后同一条命令换成：
-
-```sh
-dsh plugin --profile web add dsh-excalidraw-canvas@latest
 ```
 
 桌面版把 `--profile web` 换成 `--profile desktop`。
@@ -65,7 +63,7 @@ dsh plugin --profile web add dsh-excalidraw-canvas@latest
 dsh plugin --profile web add /path/to/dsh-excalidraw-canvas
 
 # 用 npm pack 打出来的 tarball
-dsh plugin --profile web add ./dsh-excalidraw-canvas-0.1.0.tgz
+dsh plugin --profile web add ./dsh-excalidraw-canvas-0.6.0.tgz
 
 # 直接从仓库装
 dsh plugin --profile web add github:you/dsh-excalidraw-canvas
