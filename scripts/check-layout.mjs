@@ -22,14 +22,24 @@ export function convertToExcalidrawElements(skeletons) {
     if (skeleton.end?.id) element.endBinding = { elementId: skeleton.end.id, focus: 0, gap: 20 }
     out.push(element)
     if (skeleton.label) {
+      // The real converter measures the text and centres it in the container;
+      // the stub has to produce a real width/height or an assertion about label
+      // position compares NaN with NaN and passes for the wrong reason.
+      const fontSize = skeleton.label.fontSize ?? 20
+      const width = String(skeleton.label.text).length * fontSize * 0.55
+      const height = fontSize * 1.25
       out.push({
         id: 'text:' + skeleton.id,
         type: 'text',
         containerId: skeleton.id,
         text: skeleton.label.text,
         originalText: skeleton.label.text,
-        fontSize: skeleton.label.fontSize,
+        fontSize,
         fontFamily: skeleton.label.fontFamily,
+        width,
+        height,
+        x: element.x + ((element.width ?? 120) - width) / 2,
+        y: element.y + ((element.height ?? 60) - height) / 2,
         isDeleted: false,
       })
     }
@@ -371,6 +381,22 @@ try {
     if (arrow.startBinding?.elementId === undefined || arrow.endBinding?.elementId === undefined) {
       throw new Error(`arrow ${arrow.id} is not bound to both ends`)
     }
+  }
+
+  // Moving a box must move its label, or the text stays where the box was.
+  const moved = applyEdit(baseScene, {
+    edits: [{ id: 'left', x: 900, y: 400, width: 300 }],
+    remove: [],
+    addNodes: [],
+    addEdges: [],
+  }, 'light')
+  const movedBox = moved.elements.find(element => element.id === 'left')
+  const movedLabel = moved.elements.find(element => element.type === 'text' && element.containerId === 'left')
+  if (movedBox === undefined || movedLabel === undefined) throw new Error('moved shape or its label went missing')
+  const boxCentre = movedBox.x + movedBox.width / 2
+  const labelCentre = movedLabel.x + movedLabel.width / 2
+  if (Math.abs(boxCentre - labelCentre) > 1.5) {
+    throw new Error(`label did not follow its box: box centre ${boxCentre}, label centre ${labelCentre}`)
   }
 
   console.log(`layout ok: ${values.length} nodes, ${bound.length} bound arrows, LR ok, boundary + back-edge routing ok`)

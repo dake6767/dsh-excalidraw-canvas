@@ -1014,6 +1014,21 @@ export function applyEdit(elements, op, theme) {
     if (removed.has(element.id)) continue
     kept.push(replacements.get(element.id) ?? element)
   }
+  // A shape's label is its own element. Moving or resizing the shape without
+  // moving the label leaves the text where the box used to be — the box looks
+  // empty and its text appears to belong to the neighbour.
+  const keptById = new Map(kept.map(element => [element.id, element]))
+  for (const element of kept) {
+    if (element.type !== 'text' || element.containerId === undefined) continue
+    if (!replacements.has(element.containerId)) continue
+    const container = keptById.get(element.containerId)
+    if (container === undefined) continue
+    const width = element.width
+    const height = element.height
+    if (!Number.isFinite(width) || !Number.isFinite(height)) continue
+    element.x = container.x + (container.width - width) / 2
+    element.y = container.y + (container.height - height) / 2
+  }
   const taken = new Set([...kept.map(element => element.id), ...extra.map(element => element.id)])
   const addedNodes = op.addNodes ?? []
   const addedEdges = op.addEdges ?? []

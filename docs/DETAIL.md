@@ -87,6 +87,13 @@ you drag shapes and retype labels by hand, and each side sees the other's work.
 - **Two-way editing.** Manual edits autosave about half a second after you stop.
   An agent operation is applied to the live editor and saved the same way.
 
+## Moving a shape moves its label
+
+A container's label is a separate text element, so `excalidraw_edit` re-centres it
+inside the new box whenever it moves or resizes the container. Without that the
+text stays where the box used to be: the box looks empty and its label appears to
+belong to the neighbour.
+
 ## Wiring what is already drawn
 
 An `excalidraw_edit` edge whose endpoint is an existing element cannot ride the
