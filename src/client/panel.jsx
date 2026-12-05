@@ -282,11 +282,25 @@ const SAVE_DELAY_MS = 450
 const HINT_MS = 4000
 /** Navigator thumbnail size, in CSS pixels. */
 const MINIMAP_WIDTH = 132
+/** The glyph on a split button's format caret. */
+const CARET = '\u25BE'
+
+/**
+ * Which panel is editing which document, inside this page.
+ *
+ * The canvas can be open twice at once — the left panel and a right-hand tab —
+ * and both autosave, so whichever wrote last would silently win. One module-level
+ * map (one page, one bundle) names the owner; a second panel shows a takeover
+ * banner instead of a second live editor.
+ */
+const editorClaims = new Map()
 const MINIMAP_HEIGHT = 96
 /** How often the navigator catches up with the scene, in ms. */
 const MINIMAP_INTERVAL_MS = 120
 /** Default pixel multiplier for exports; 1 is Excalidraw's own default and looks soft. */
 const EXPORT_SCALE = 2
+/** Breathing room around a saved or downloaded picture, in scene units. */
+const EXPORT_PADDING = 24
 /** Storage key holding the canvas this browser showed last. */
 const LAST_CANVAS_KEY = 'dsh-excalidraw-canvas.last-canvas'
 /** The key this plugin used before it was renamed, read once as a fallback. */
@@ -602,11 +616,19 @@ function renderPanel(props) {
     }
   })
   const canvas = targetKey(target)
+  /** This panel's identity for the claim map; never reused. */
+  const instanceId = useRef(`${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`)
+  /** `free` when this panel owns the document, `other` when another panel does. */
+  const [claim, setClaim] = useState('free')
+  const claimRef = useRef('free')
+  claimRef.current = claim
   const [scene, setScene] = useState(null)
   const [phase, setPhase] = useState('loading')
   const [status, setStatus] = useState('saved')
   const [hint, setHint] = useState(null)
   const [failure, setFailure] = useState(null)
+  /** Which picture button has its format menu open: `save`, `download` or null. */
+  const [formatMenu, setFormatMenu] = useState(null)
   const inventorySignatureRef = useRef('')
   const [conflict, setConflict] = useState(null)
   const [creating, setCreating] = useState(false)
@@ -756,7 +778,7 @@ function renderPanel(props) {
   useEffect(() => {
     if (target !== null || phase === 'loading') return
     const first = inventory.canvases[0]
-    if (first !== undefined) setTarget(first.path !== undefined ? { path: first.path } : { name: first.name })
+    if (first !== undefined) setTarget({ name: first.name })
   }, [target, inventory, phase])
 
   /** Serializes saves so two batches cannot race on one document revision. */
@@ -1026,7 +1048,7 @@ function selectionElements(all, ids) {
    * Excalidraw renders at one CSS pixel per scene unit unless
    * `appState.exportScale` says otherwise, which is why a hand drawing exported
    * once looked soft next to the editor.
-   * @param format - `png` or `svg`.
+   * @param format - `png`, `jpg` or `svg`.
    * @param scale - pixel multiplier, 1 to 4.
    */
   const renderCanvasBlob = useCallback(async (format, scale = EXPORT_SCALE, honourSelection = true) => {
@@ -1035,27 +1057,31 @@ function selectionElements(all, ids) {
     const multiplier = Math.min(4, Math.max(1, Math.round(scale)))
     const scope = exportScope(honourSelection)
     if (scope === null) return null
+    // JPEG has no alpha channel: a transparent export comes out black in most
+    // viewers, so a JPG is painted on white instead. PNG keeps its alpha.
+    const opaque = format === 'jpg' || format === 'jpeg'
     const options = {
       elements: scope.elements,
       appState: {
         ...api.getAppState(),
-        // No paint behind the drawing: a saved or downloaded PNG should carry
-        // alpha so it can sit on any background without a white box around it.
-        exportBackground: false,
+        exportBackground: opaque,
+        ...(opaque ? { viewBackgroundColor: '#ffffff' } : {}),
         exportWithDarkMode: false,
         // SVG reads the scale from app state; PNG only honours it through
         // `getDimensions`, which is why a PNG exported here used to be 1x.
         exportScale: multiplier,
       },
       files: api.getFiles(),
-      // Not a single unit of margin: the crop is the drawing itself.
-      exportPadding: 0,
+      // A little air, so the drawing does not touch the edge of the file. It is
+      // in scene units and scales with the picture, like everything else.
+      exportPadding: EXPORT_PADDING,
     }
     const blob = format === 'svg'
       ? new Blob([(await exportToSvg(options)).outerHTML], { type: 'image/svg+xml' })
       : await exportToBlob({
         ...options,
-        mimeType: 'image/png',
+        mimeType: opaque ? 'image/jpeg' : 'image/png',
+        ...(opaque ? { quality: 0.92 } : {}),
         getDimensions: (width, height) => ({
           width: Math.round(width * multiplier),
           height: Math.round(height * multiplier),
@@ -1074,6 +1100,20 @@ function selectionElements(all, ids) {
   }, [renderCanvasBlob, sessionId])
 
   /**
+   * Save the picture, reporting the format that was actually written.
+   * @param format - `png` (transparent) or `jpg` (white background).
+   */
+  const savePicture = useCallback((format = 'png') => {
+    const jpeg = format === 'jpg'
+    void exportCanvas(format).then(
+      scoped => flash(t(jpeg
+        ? (scoped ? 'export.doneJpgSelection' : 'export.doneJpg')
+        : (scoped ? 'export.doneSelection' : 'export.done'))),
+      error => setFailure(`${t('error.export')}: ${error.message}`),
+    )
+  }, [exportCanvas, flash, t])
+
+  /**
    * Hand the same bytes to the browser as a download.
    *
    * Saving beside the document keeps the picture next to its canvas, which is
@@ -1085,10 +1125,12 @@ function selectionElements(all, ids) {
     if (rendered === null) return false
     const blob = rendered.blob
     const label = targetLabel(latestRef.current.target) || 'canvas'
+    // `jpeg` and `jpg` are the same thing, and the file wants `.jpg`.
+    const extension = format === 'jpg' || format === 'jpeg' ? 'jpg' : format
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.download = `${label}.${format}`
+    link.download = `${label}.${extension}`
     document.body.appendChild(link)
     link.click()
     link.remove()
@@ -1096,6 +1138,43 @@ function selectionElements(all, ids) {
     window.setTimeout(() => URL.revokeObjectURL(url), 10000)
     return rendered.scoped
   }, [renderCanvasBlob])
+
+  /**
+   * Download the picture, naming the file after its real format.
+   * @param format - `png` or `jpg`.
+   */
+  const downloadPicture = useCallback((format = 'png') => {
+    const jpeg = format === 'jpg'
+    void downloadCanvas(format).then(
+      scoped => flash(t(jpeg
+        ? (scoped ? 'export.downloadedJpgSelection' : 'export.downloadedJpg')
+        : (scoped ? 'export.downloadedSelection' : 'export.downloaded'))),
+      error => setFailure(`${t('error.export')}: ${error.message}`),
+    )
+  }, [downloadCanvas, flash, t])
+
+  /**
+   * A format menu closes when the pointer goes anywhere else, or on Escape.
+   * The caret lives inside `.dxc-split`, so its own toggle still works.
+   */
+  useEffect(() => {
+    if (formatMenu === null) return undefined
+    const onPointer = (event) => {
+      const target = event.target
+      if (target instanceof Element && target.closest('.dxc-split') !== null) return
+      setFormatMenu(null)
+    }
+    const onKey = (event) => {
+      if (event.key === 'Escape') setFormatMenu(null)
+    }
+    document.addEventListener('mousedown', onPointer)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onPointer)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [formatMenu])
+
 
   /**
    * Send the selection to the conversation as an image.
@@ -1307,6 +1386,9 @@ function selectionElements(all, ids) {
 
   const onChange = useCallback((elements, appState) => {
     if (suppressRef.current) return
+    // Only the owning panel writes: a second view is read-only, and this guard
+    // covers the frames between taking the lock away and React applying it.
+    if (claimRef.current !== 'free') return
     // A pointer move fires this dozens of times a second; the change stamp is
     // O(elements) with no string building, so a drag stays cheap on a stroked
     // canvas, while the exact fingerprint is only built when a save is due.
@@ -1360,6 +1442,22 @@ function selectionElements(all, ids) {
   }, [conflict, flush])
 
   /** Reload from disk after a conflict or an external change. */
+  // Claim the document for this panel, and give it back on unmount or on a
+  // switch to another document. A panel that finds it taken only watches.
+  useEffect(() => {
+    if (canvas === '') return undefined
+    const holder = editorClaims.get(canvas)
+    if (holder !== undefined && holder !== instanceId.current) {
+      setClaim('other')
+      return undefined
+    }
+    editorClaims.set(canvas, instanceId.current)
+    setClaim('free')
+    return () => {
+      if (editorClaims.get(canvas) === instanceId.current) editorClaims.delete(canvas)
+    }
+  }, [canvas])
+
   const reloadFromDisk = useCallback(async () => {
     setConflict(null)
     await load(latestRef.current.target)
@@ -1377,6 +1475,14 @@ function selectionElements(all, ids) {
     }
   }, [load, sessionId])
 
+  /** Take the document over from the other panel and pick up its last save. */
+  const takeOver = useCallback(() => {
+    if (canvas === '') return
+    editorClaims.set(canvas, instanceId.current)
+    setClaim('free')
+    void reloadFromDisk()
+  }, [canvas, reloadFromDisk])
+
   const initialData = useMemo(() => {
     if (scene === null) return null
     return {
@@ -1391,6 +1497,8 @@ function selectionElements(all, ids) {
           ? scene.appState.viewBackgroundColor
           : (theme ? '#121212' : '#ffffff'),
         gridSize: null,
+        // A second panel only watches: no edits, so no competing autosave.
+        viewModeEnabled: claim !== 'free',
       },
       files: scene.files ?? {},
       scrollToContent: true,
@@ -1398,6 +1506,12 @@ function selectionElements(all, ids) {
     // Recreating this object on every render would reset the editor.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scene])
+
+  useEffect(() => {
+    const api = apiRef.current
+    if (api === null || scene === null) return
+    api.updateScene({ appState: { viewModeEnabled: claim !== 'free' } })
+  }, [claim, scene])
 
   // The picker lists the canvas folder; a document opened from a file link is
   // added as its own entry so the strip still names what is on screen.
@@ -1427,7 +1541,7 @@ function selectionElements(all, ids) {
           value={selectedKey}
           onChange={(event) => {
             const next = options.find(entry => targetKey({ path: entry.path, name: entry.name }) === event.target.value)
-            if (next !== undefined) setTarget(next.path !== undefined ? { path: next.path } : { name: next.name })
+            if (next !== undefined) setTarget({ name: next.name })
           }}
           disabled={options.length === 0}
         >
@@ -1522,36 +1636,94 @@ function selectionElements(all, ids) {
               <MaximizeIcon size={15} />
             </button>
           )}
-        <button
-          type="button"
-          className="dxc-icon-button"
-          title={t('toolbar.export')}
-          aria-label={t('toolbar.export')}
-          onClick={() => {
-            void exportCanvas('png').then(
-              scoped => flash(t(scoped ? 'export.doneSelection' : 'export.done')),
-              error => setFailure(`${t('error.export')}: ${error.message}`),
-            )
-          }}
-          disabled={!showCanvas}
-        >
-          <ImageIcon size={15} />
-        </button>
-        <button
-          type="button"
-          className="dxc-icon-button"
-          title={t('toolbar.download')}
-          aria-label={t('toolbar.download')}
-          onClick={() => {
-            void downloadCanvas('png').then(
-              scoped => flash(t(scoped ? 'export.downloadedSelection' : 'export.downloaded')),
-              error => setFailure(`${t('error.export')}: ${error.message}`),
-            )
-          }}
-          disabled={!showCanvas}
-        >
-          <DownloadIcon size={15} />
-        </button>
+        <span className="dxc-split">
+          <button
+            type="button"
+            className="dxc-icon-button"
+            title={t('toolbar.export')}
+            aria-label={t('toolbar.export')}
+            onClick={() => savePicture('png')}
+            disabled={!showCanvas}
+          >
+            <ImageIcon size={15} />
+          </button>
+          <button
+            type="button"
+            className="dxc-caret"
+            title={t('toolbar.exportFormat')}
+            aria-label={t('toolbar.exportFormat')}
+            aria-haspopup="menu"
+            aria-expanded={formatMenu === 'save'}
+            onClick={() => setFormatMenu(current => current === 'save' ? null : 'save')}
+            disabled={!showCanvas}
+          >
+            {CARET}
+          </button>
+          {formatMenu === 'save' && (
+            <div className="dxc-menu" role="menu" aria-label={t('toolbar.exportFormat')}>
+              <button
+                type="button"
+                role="menuitem"
+                className="dxc-menu-item"
+                onClick={() => { setFormatMenu(null); savePicture('png') }}
+              >
+                {t('format.png')}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="dxc-menu-item"
+                onClick={() => { setFormatMenu(null); savePicture('jpg') }}
+              >
+                {t('format.jpg')}
+              </button>
+            </div>
+          )}
+        </span>
+        <span className="dxc-split">
+          <button
+            type="button"
+            className="dxc-icon-button"
+            title={t('toolbar.download')}
+            aria-label={t('toolbar.download')}
+            onClick={() => downloadPicture('png')}
+            disabled={!showCanvas}
+          >
+            <DownloadIcon size={15} />
+          </button>
+          <button
+            type="button"
+            className="dxc-caret"
+            title={t('toolbar.downloadFormat')}
+            aria-label={t('toolbar.downloadFormat')}
+            aria-haspopup="menu"
+            aria-expanded={formatMenu === 'download'}
+            onClick={() => setFormatMenu(current => current === 'download' ? null : 'download')}
+            disabled={!showCanvas}
+          >
+            {CARET}
+          </button>
+          {formatMenu === 'download' && (
+            <div className="dxc-menu" role="menu" aria-label={t('toolbar.downloadFormat')}>
+              <button
+                type="button"
+                role="menuitem"
+                className="dxc-menu-item"
+                onClick={() => { setFormatMenu(null); downloadPicture('png') }}
+              >
+                {t('format.png')}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="dxc-menu-item"
+                onClick={() => { setFormatMenu(null); downloadPicture('jpg') }}
+              >
+                {t('format.jpg')}
+              </button>
+            </div>
+          )}
+        </span>
         <button
           type="button"
           className="dxc-icon-button"
@@ -1573,6 +1745,15 @@ function selectionElements(all, ids) {
             <span>{failure}</span>
           </div>
           <button type="button" className="dxc-button dxc-quiet" onClick={() => setFailure(null)}>{t('prompt.dismiss')}</button>
+        </div>
+      )}
+
+      {claim === 'other' && (
+        <div className="dxc-banner">
+          <div className="dxc-banner-text">
+            <span>{t('claim.other')}</span>
+          </div>
+          <button type="button" className="dxc-button" onClick={takeOver}>{t('claim.takeOver')}</button>
         </div>
       )}
 

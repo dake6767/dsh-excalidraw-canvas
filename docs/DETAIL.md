@@ -103,35 +103,38 @@ geometry of both ends after the merge, records the binding on both elements (so
 the editor keeps it attached) and skips an edge whose endpoint is not a shape.
 Without it the arrow collapsed into the top-right corner of the canvas.
 
-## Bands
+## Groups (bands, columns, nested zones & sidebars)
 
-`groups` is a second placement mode. Each group's chips go on a grid inside it
-(`columns`, one row by default), the band is sized from them with a strip
-reserved for its label, and the bands stack. Every band then takes the widest
-natural width unless a group pins one, and its chips are re-centred. The band and
-its label are separate elements — a rect and a text — that share
-`groupIds: ["group:<id>"]` with the chips, which is what makes the editor drag
-them as one. An edge may name a group id; `targetOf` maps it to the band element
-so the binding and the geometry both land on the band.
+`groups` lays out structured architecture and explainer diagrams: vertical
+bands (`direction: "TB"`, default) sharing the widest band's width, or
+side-by-side equal-height columns (`direction: "LR"`). Each container carries a
+centered heading and its chips inherit a near-white surface with their parent's
+border accent unless overridden. Child groups with `parent` render as 2-level
+nested dashed sub-zones inside their parent band, and groups with
+`side: "left" | "right"` span the full height of the main stack. An edge may
+name a group id (`<id>` or `group:<id>`) to land cleanly on the container edge.
 
 ## Layouts
 
-`excalidraw_draw` and `excalidraw_mermaid` take `layout`: `flow` (the layered
-pass every earlier canvas used), `tree` (parent centred over its children,
-siblings in a row), `radial` (first node at the centre, each level on a ring,
-`sectors` shared out by subtree size), `timeline` (one line in reading order) and
-`matrix` (a grid, `columns` wide). `settleOverlaps` runs after every strategy and
-nudges overlapping boxes apart, leaving nodes that carry explicit `x`/`y` alone;
-those coordinates are applied last because they are absolute scene coordinates.
+`excalidraw_draw` and `excalidraw_mermaid` support 15 layout strategies:
+`flow` (ranked layers), `tree` (tidy hierarchy), `radial` (concentric rings),
+`timeline` (reading-order axis), `matrix` (grid with `columns`), `sequence`
+(participants, dashed lifelines, chronological arrows, spanning `note` pills,
+and `phases` frames), `er` (entity table cards with `PK`/`FK`/`UK` badges and
+native crow's foot `cardinality`), `swimlane` (cross-functional role lanes with
+stage alignment and obstacle-free orthogonal elbows), `state` (start/end circles,
+state `description`, and bowed bidirectional arrows), `class` (3-compartment
+UML cards and native UML arrowheads), `mindmap` (XMind-style horizontal curved
+branches), `quadrant` (2×2 pastel axes with collision-repelled pills), `gantt`
+(section tracks, ticks, task bars, milestone diamonds, `today` marker), and
+`funnel` / `pyramid` (hand-drawn trapezoids with right-side callouts).
 
 ## Mermaid input
 
-`mermaid.js` at the package root is a dependency-free reader for
-`flowchart`/`graph`. `excalidraw_mermaid` parses on the Host and dispatches the
-same `draw` operation, so a refused diagram type never reaches the browser.
-Shapes: `[]` rect, `()` round, `(())` ellipse, `{}` diamond, `[(db)]` rect in the
-teal store colour. Links: `-->` arrow, `---` no arrowhead, `-.->` dashed.
-Unsupported types are refused by name.
+`mermaid.js` at the package root is a dependency-free Host reader for 8 Mermaid
+diagram types: `flowchart`/`graph`, `sequenceDiagram`, `erDiagram`,
+`stateDiagram`/`stateDiagram-v2`, `classDiagram`, `mindmap`, `quadrantChart`,
+and `gantt`. Unsupported types (`pie`, `journey`) are refused by name.
 
 ## Animation
 
@@ -142,12 +145,13 @@ elements carry no order of their own — they appear with their container.
 
 ## Style and typography
 
-`excalidraw_draw` accepts `style: "clean"` (roughness 0, for technical and
-presentation diagrams), `"handdrawn"` (sketch line plus the handwriting
-typeface), or nothing (the default wobbly line with a neutral typeface). Every
-node accepts `fontSize`, default 20; `excalidraw_edit` can restyle a node added
-later and carries the same `style` for the nodes it adds. Renaming a label keeps
-its typeface and size, and `reroute` re-attaches arrows after a resize.
+`excalidraw_draw` defaults to the authentic Excalidraw hand-drawn style
+(`style: "handdrawn"` or omitted): `roughness: 1`, rounded cards, warm pastel
+tints, centered `title` + optional `subtitle`, and `fontFamily: 5`
+(`Excalifont`, which automatically falls back to bundled `Xiaolai` for CJK
+handwriting). Pass `style: "clean"` for `roughness: 0` crisp lines and
+sans-serif text. Every node accepts `fontSize`, default 20; `excalidraw_edit`
+preserves existing typeface and size on rename and supports `reroute: true`.
 
 ## Files
 

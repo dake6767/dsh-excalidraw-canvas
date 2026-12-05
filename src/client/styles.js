@@ -91,6 +91,63 @@ export const PANEL_CSS = `
   opacity: 0.45;
   cursor: default;
 }
+/* A button plus its format caret: one visual unit, menu anchored to it. */
+.dxc-split {
+  position: relative;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+}
+.dxc-caret {
+  width: 12px;
+  height: 24px;
+  margin-left: -2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 9px;
+  line-height: 1;
+  cursor: pointer;
+}
+.dxc-caret:hover:not(:disabled) {
+  color: var(--dsw-alias-label-primary);
+}
+.dxc-caret:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.dxc-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 20;
+  min-width: 168px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 18%);
+}
+.dxc-menu-item {
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.dxc-menu-item:hover {
+  background: var(--dsw-alias-bg-layer-2);
+}
 .dxc-button {
   flex: 0 0 auto;
   height: 24px;

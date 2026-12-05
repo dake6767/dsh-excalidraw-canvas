@@ -42,6 +42,7 @@ jobs:
       # lib/ is committed on purpose (a GitHub install has no build step), so the
       # published artifact must be the one in the repo. The checks bundle from
       # source and verify layout, selection and the Mermaid reader.
+      - run: npm run check:hooks
       - run: npm run check:layout
       - run: npm run check:selection
       - run: npm run check:mermaid

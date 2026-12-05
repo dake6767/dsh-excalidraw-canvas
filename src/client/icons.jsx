@@ -82,13 +82,16 @@ export function ImageIcon(props) {
  * @returns the glyph.
  */
 export function FitIcon(props) {
-  // Arrows pointing IN: "shrink the view until the content fits". Pointing them
-  // the other way is the fullscreen glyph, and the two read as opposites.
+  // Four corner brackets around a dot: "bring the content back to a frameable
+  // view". The dot replaced a centre X, which at 16px looked like a crosshair
+  // and read as "close", not "fit". `MaximizeIcon` stays the opposite glyph, its
+  // arrows pointing out.
   return frame(props, [
-    h('path', { key: 'tl', d: 'M2.6 2.6h2.6M2.6 2.6v2.6M5.2 5.2L8 8' }),
-    h('path', { key: 'tr', d: 'M13.4 2.6h-2.6M13.4 2.6v2.6M10.8 5.2L8 8' }),
-    h('path', { key: 'br', d: 'M13.4 13.4h-2.6M13.4 13.4v-2.6M10.8 10.8L8 8' }),
-    h('path', { key: 'bl', d: 'M2.6 13.4h2.6M2.6 13.4v-2.6M5.2 10.8L8 8' }),
+    h('path', { key: 'tl', d: 'M2.6 2.6h2.6M2.6 2.6v2.6' }),
+    h('path', { key: 'tr', d: 'M13.4 2.6h-2.6M13.4 2.6v2.6' }),
+    h('path', { key: 'br', d: 'M13.4 13.4h-2.6M13.4 13.4v-2.6' }),
+    h('path', { key: 'bl', d: 'M2.6 13.4h2.6M2.6 13.4v-2.6' }),
+    h('circle', { key: 'dot', cx: 8, cy: 8, r: 1.8, fill: 'currentColor', stroke: 'none' }),
   ])
 }
 

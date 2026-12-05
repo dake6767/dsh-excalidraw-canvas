@@ -11,7 +11,7 @@ import { canvasApi } from './api.js'
 import { CanvasIcon } from './icons.jsx'
 import { PANEL_CSS } from './styles.js'
 import { Panel } from './panel.jsx'
-import { createTranslate, registerLocale } from './locale.js'
+import { NAMESPACE, createTranslate, registerLocale } from './locale.js'
 import { reportToHost } from './report.js'
 
 /**
@@ -91,6 +91,18 @@ function activeLanguage(locale) {
   } catch {
     return 'en'
   }
+}
+
+/** The left panel page's id: `main` is keyed by it and the sidebar entry selects it. */
+const MAIN_PANEL_ID = 'excalidraw'
+
+/**
+ * The left panel list's icon for this page.
+ * @param props - the sidebar's icon share: requested edge length.
+ * @returns the canvas glyph.
+ */
+function CanvasPanelIcon({ size }) {
+  return <CanvasIcon size={size} />
 }
 
 /**
@@ -193,6 +205,48 @@ function applyPlugin(ctx) {
       reportToHost('body-registration-requested')
     } catch (error) {
       reportToHost('tabs-block-failed', error)
+    }
+  })
+
+  // The same canvas, as a panel of the LEFT sidebar: a `main` page keyed by the
+  // panel id plus the icon the panel list renders. A root-scoped page has no
+  // session, so it reads the shared canvas folder the Host configures rather
+  // than a session workspace.
+  //
+  // `ctx.slots` only exists once the Slot service is up, which is later than
+  // this plugin's apply; touching it unguarded threw and took every other
+  // registration down with it.
+  ctx.inject(['slots'], (owner) => {
+    try {
+      const slots = owner.get('slots')
+      if (slots === undefined) return
+
+      const disposeMain = slots.inject('main', () => slots.register({
+        name: 'main',
+        key: MAIN_PANEL_ID,
+        locale: NAMESPACE,
+        inject: () => ({ t, lang: activeLanguage(locale), onToggleFullscreen: toggleFullscreen }),
+      }, Panel))
+
+      const disposeIcon = slots.inject('sidebar.panellist', () => slots.register({
+        name: 'sidebar.panellist',
+        id: MAIN_PANEL_ID,
+        order: 30,
+        locale: NAMESPACE,
+        label: () => t('panel.title'),
+      }, CanvasPanelIcon))
+
+      reportToHost('left-panel-registered')
+      return () => {
+        try {
+          disposeMain()
+          disposeIcon()
+        } catch {
+          // A slot service already torn down needs no cleanup.
+        }
+      }
+    } catch (error) {
+      reportToHost('left-panel-failed', error)
     }
   })
 

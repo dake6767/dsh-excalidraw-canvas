@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, dirname, extname, join, resolve, sep } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Schema as z, defineTool } from './lib/host-runtime.js'
 import { parseMermaid } from './mermaid.js'
@@ -37,7 +37,7 @@ const FONT_ROUTE = `${ROUTE}/fonts`
 const PACKAGE_DIR = dirname(fileURLToPath(import.meta.url))
 const FONT_DIR = join(PACKAGE_DIR, 'assets', 'fonts')
 const NAME_PATTERN = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,63}$/u
-const SHAPES = ['rect', 'round', 'ellipse', 'diamond', 'text']
+const SHAPES = ['rect', 'round', 'ellipse', 'diamond', 'text', 'start', 'end']
 const COLORS = ['blue', 'green', 'red', 'yellow', 'violet', 'orange', 'teal', 'gray', 'white',
   'tintRed', 'tintYellow', 'tintGreen', 'tintBlue', 'tintOrange', 'tintViolet', 'tintTeal', 'tintGray']
 const EDGE_COLORS = ['blue', 'green', 'red', 'yellow', 'violet', 'orange', 'teal', 'gray']
@@ -111,7 +111,28 @@ function resolveTarget(ctx, config, request) {
   const workspace = workspaceOf(ctx, config, request.session)
   const root = resolve(workspace.root)
   if (typeof request.path === 'string' && request.path.trim() !== '') {
-    const relative = request.path.replace(/\\/g, '/').replace(/^\/+/, '')
+    const raw = request.path.trim().replace(/\\/g, '/')
+    // A configured folder may sit outside the workspace (one shared library for
+    // every panel), and then its addresses are absolute. Accept those only when
+    // they name a document in that folder; everything else stays workspace-relative.
+    if (isAbsolute(raw)) {
+      const file = resolve(raw)
+      const folder = resolve(canvasFolder(root, config))
+      if (file !== folder && !file.startsWith(folder + sep)) {
+        throw new HttpError(400, 'path leaves the canvas folder')
+      }
+      if (extname(file).toLowerCase() !== '.excalidraw') throw new HttpError(400, 'not an .excalidraw document')
+      return {
+        workspace,
+        root,
+        file,
+        name: basename(file).replace(/\.excalidraw$/i, ''),
+        path: raw,
+        key: file,
+        session: request.session ?? null,
+      }
+    }
+    const relative = raw.replace(/^\/+/, '')
     if (relative.split('/').includes('..')) throw new HttpError(400, 'path may not climb out of the workspace')
     const file = resolve(root, relative)
     if (file !== root && !file.startsWith(root + sep)) throw new HttpError(400, 'path leaves the workspace')
@@ -678,8 +699,10 @@ export async function apply(ctx, config) {
         const identity = identityOf(requestOf(body))
         const canvas = identity.name
         const root = dirname(identity.file)
-        const format = body.format === 'svg' ? 'svg' : body.format === 'png' ? 'png' : undefined
-        if (format === undefined) throw new HttpError(400, 'format must be png or svg')
+        // jpg and jpeg are the same file on disk; the panel asks for `jpg`.
+        const wanted = body.format === 'jpeg' ? 'jpg' : body.format
+        const format = wanted === 'svg' || wanted === 'png' || wanted === 'jpg' ? wanted : undefined
+        if (format === undefined) throw new HttpError(400, 'format must be png, jpg or svg')
         const encoded = typeof body.data === 'string' ? body.data : ''
         if (encoded === '') throw new HttpError(400, 'data is empty')
         const bytes = Buffer.from(encoded, 'base64')
@@ -741,6 +764,53 @@ export async function apply(ctx, config) {
         description: 'Label size in scene units, default 20. Use 28-32 for a hero node and 14-16 for a '
           + 'detail, so typography carries the hierarchy instead of extra boxes.',
       },
+      fields: {
+        type: 'array',
+        description: 'ER layout only (`layout: "er"`): structured columns/attributes shown inside an entity table card.',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            name: { type: 'string', required: true, description: 'Column or attribute name (e.g. "user_id").' },
+            type: { type: 'string', description: 'Optional data type right-aligned in the row (e.g. "bigint", "varchar").' },
+            key: { type: 'string', enum: ['PK', 'FK', 'UK'], description: 'Optional key badge on the left (PK, FK, or UK).' },
+          },
+        },
+      },
+      description: {
+        type: 'string',
+        description: 'Optional secondary text: state actions in `state` layout (e.g. "entry / 锁定库存"), or right-side metric/explanation callout in `funnel`/`pyramid` layouts.',
+      },
+      quadrant: {
+        type: 'integer',
+        description: 'Quadrant layout only (`layout: "quadrant"`): fallback quadrant 1..4 (1 top-right, 2 top-left, 3 bottom-left, 4 bottom-right) when x/y are omitted.',
+      },
+      start: {
+        type: 'string',
+        description: 'Gantt layout only (`layout: "gantt"`): task start as a YYYY-MM-DD date or numeric timeline offset (e.g. "0" or "2026-07-01").',
+      },
+      end: {
+        type: 'string',
+        description: 'Gantt layout only (`layout: "gantt"`): task end as a YYYY-MM-DD date or numeric timeline offset; equal to `start` (or `shape: "diamond"`) draws a milestone.',
+      },
+      section: {
+        type: 'string',
+        description: 'Gantt layout only (`layout: "gantt"`): optional swimlane/track name grouping tasks in the left column.',
+      },
+      stereotype: {
+        type: 'string',
+        description: 'Class layout only (`layout: "class"`): optional UML stereotype above the class name (e.g. "interface", "abstract", "service").',
+      },
+      attributes: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Class layout only (`layout: "class"`): attribute rows shown in the middle compartment (e.g. ["- repo: OrderRepo"]).',
+      },
+      methods: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Class layout only (`layout: "class"`): method rows shown in the bottom compartment (e.g. ["+ createOrder(req): Order"]).',
+      },
     },
   }
 
@@ -748,12 +818,24 @@ export async function apply(ctx, config) {
     type: 'object',
     additionalProperties: false,
     properties: {
-      from: { type: 'string', required: true, description: 'Source node id.' },
-      to: { type: 'string', required: true, description: 'Target node id.' },
+      from: { type: 'string', required: true, description: 'Source node id (or left participant id for a sequence note).' },
+      to: { type: 'string', required: true, description: 'Target node id (or right participant id for a sequence note).' },
       label: { type: 'string', description: 'Text on the edge.' },
-      dashed: { type: 'boolean', description: 'Draw the edge dashed.' },
+      note: { type: 'string', description: 'Sequence layout only: draw a spanning pastel note pill across from..to instead of an arrow.' },
+      phase: { type: 'string', description: 'Sequence layout only: optional phase id (matching an entry in `phases`) grouping contiguous steps inside a soft tinted frame.' },
+      cardinality: {
+        type: 'string',
+        enum: ['1:1', '1:N', 'N:1', 'N:M', '1:0..N', '0..N:1', '1:1..N', '1..N:1', '1..N:1..N'],
+        description: 'ER layout only (`layout: "er"`): crow\'s foot cardinality rendered at both ends (defaults to "1:N").',
+      },
+      relation: {
+        type: 'string',
+        enum: ['inheritance', 'implementation', 'composition', 'aggregation', 'dependency', 'association'],
+        description: 'Class layout only (`layout: "class"`): UML relationship marker (triangle_outline, dashed triangle_outline, filled/outline diamond, dashed/solid arrow).',
+      },
+      dashed: { type: 'boolean', description: 'Draw the edge dashed (e.g. return arrows in sequence or optional relations in ER).' },
       arrow: { type: 'string', enum: ['end', 'both', 'none'], description: 'Arrowheads; defaults to end.' },
-      color: { type: 'string', enum: EDGE_COLORS, description: 'Optional accent colour for the arrow stroke (e.g. yellow for workflow steps).' },
+      color: { type: 'string', enum: EDGE_COLORS, description: 'Optional accent colour for the arrow stroke (or note pill fill in sequence layout).' },
     },
   }
 
@@ -1027,11 +1109,57 @@ export async function apply(ctx, config) {
       },
       layout: {
         type: 'string',
-        enum: ['flow', 'tree', 'radial', 'timeline', 'matrix'],
-        description: 'How to place the nodes. flow (default) ranks them along the arrows, for a process. tree is a '
-          + 'tidy hierarchy: org charts, file trees, taxonomy. radial puts the first node at the centre with the '
-          + 'rest on rings, for a mind map. timeline lines them up in reading order, for phases or a sequence. '
-          + 'matrix is a grid, for a comparison with no arrows between the cells.',
+        enum: ['flow', 'tree', 'radial', 'timeline', 'matrix', 'sequence', 'er', 'swimlane', 'state', 'class', 'mindmap', 'quadrant', 'gantt', 'funnel', 'pyramid'],
+        description: 'How to place the nodes: flow (default), tree, radial, timeline, matrix, sequence (participants + lifelines + notes/phases), '
+          + 'er (entity table cards + crow\'s foot), swimlane (cross-functional role lanes + orthogonal elbows), state (start/end + bowed bidirectional arrows), '
+          + 'class (3-compartment UML cards + native UML arrowheads), mindmap (XMind-style curved branches), quadrant (2x2 axes + scatter pills), '
+          + 'gantt (section tracks + timeline bars + milestones), funnel (conversion trapezoids + callouts), pyramid (apex-to-base hierarchy + callouts).',
+      },
+      quadrants: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Quadrant layout only: up to 4 quadrant titles in order [Q1 top-right, Q2 top-left, Q3 bottom-left, Q4 bottom-right].',
+      },
+      xAxis: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Quadrant layout only: [lowLabel, highLabel] for the horizontal X axis.',
+      },
+      yAxis: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Quadrant layout only: [lowLabel, highLabel] for the vertical Y axis.',
+      },
+      ticks: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Gantt layout only: optional timeline header labels (e.g. ["W1", "W2", "W3", "W4", "W5", "W6"]).',
+      },
+      today: {
+        type: 'string',
+        description: 'Gantt layout only: optional vertical marker position (YYYY-MM-DD or number) showing current progress.',
+      },
+      todayLabel: {
+        type: 'string',
+        description: 'Gantt layout only: optional caption above the `today` marker line (defaults to "当前").',
+      },
+      phases: {
+        type: 'array',
+        description: 'Sequence layout only: soft pastel background frames wrapping contiguous steps in `edges` that '
+          + 'carry matching `phase` ids, with the phase label shown cleanly at the top-left of each frame.',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            id: { type: 'string', required: true, description: 'Phase id referenced by `edges[].phase`.' },
+            label: { type: 'string', required: true, description: 'Phase heading shown at top-left (e.g. "阶段1: 初始请求").' },
+            color: {
+              type: 'string',
+              enum: ['tintRed', 'tintYellow', 'tintGreen', 'tintBlue', 'tintOrange', 'tintViolet', 'tintTeal', 'tintGray'],
+              description: 'Soft background tint for the phase frame; defaults to tintGray.',
+            },
+          },
+        },
       },
       columns: {
         type: 'integer',
@@ -1052,9 +1180,17 @@ export async function apply(ctx, config) {
             label: { type: 'string', description: 'Centered heading shown at the top of the container.' },
             children: {
               type: 'array',
-              required: true,
               items: { type: 'string' },
-              description: 'Node ids inside the container, in reading order.',
+              description: 'Node ids inside the container, in reading order (may be omitted on a parent container that only holds nested child groups).',
+            },
+            parent: {
+              type: 'string',
+              description: 'Optional parent group id for 2-level nested architecture zones (e.g. a subnet inside a VPC).',
+            },
+            side: {
+              type: 'string',
+              enum: ['left', 'right'],
+              description: 'Optional full-height spanning sidebar placed beside the main vertical band stack (e.g. Observability / Security).',
             },
             columns: {
               type: 'integer',
@@ -1112,11 +1248,18 @@ export async function apply(ctx, config) {
       const outcome = await dispatch(canvas, {
         kind: 'draw',
         mode: args.mode ?? 'replace',
-        direction: args.direction ?? 'TB',
+        direction: args.direction ?? (args.layout === 'er' || args.layout === 'swimlane' || args.layout === 'state' ? 'LR' : 'TB'),
         style: args.style ?? null,
         layout: args.layout ?? 'flow',
         ...(args.columns === undefined ? {} : { columns: args.columns }),
         ...((args.groups ?? []).length === 0 ? {} : { groups: args.groups }),
+        ...((args.phases ?? []).length === 0 ? {} : { phases: args.phases }),
+        ...(args.quadrants === undefined ? {} : { quadrants: args.quadrants }),
+        ...(args.xAxis === undefined ? {} : { xAxis: args.xAxis }),
+        ...(args.yAxis === undefined ? {} : { yAxis: args.yAxis }),
+        ...(args.ticks === undefined ? {} : { ticks: args.ticks }),
+        ...(args.today === undefined ? {} : { today: args.today }),
+        ...(args.todayLabel === undefined ? {} : { todayLabel: args.todayLabel }),
         animate: args.animate === true,
         ...(args.animateDuration === undefined ? {} : { animateDuration: args.animateDuration }),
         title: args.title ?? null,
@@ -1137,11 +1280,9 @@ export async function apply(ctx, config) {
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'excalidraw_mermaid',
     description:
-      'Draw a Mermaid flowchart on the canvas. Paste the block as the user gave it: `flowchart LR` / `graph TD`, '
-      + 'nodes with labels and shapes ([] (()) {}), edges -->, ---, -.->, and |edge labels| are read. The parsing '
-      + 'happens on the Host, so an unsupported diagram type comes back as an error instead of a half-drawn canvas. '
-      + 'sequenceDiagram, classDiagram, stateDiagram, mindmap and the rest are refused — draw those with '
-      + 'excalidraw_draw instead. Use `layout` to override how the parsed nodes are placed.',
+      'Convert a Mermaid diagram into a hand-drawn Excalidraw diagram on the canvas. Supports all 8 major Mermaid '
+      + 'diagram types: `flowchart`/`graph`, `sequenceDiagram`, `erDiagram`, `stateDiagram`/`stateDiagram-v2`, '
+      + '`classDiagram`, `mindmap`, `quadrantChart`, and `gantt`. Parsed on the Host so unsupported types return a clear error.',
     parameters: {
       name: { type: 'string', required: true, description: 'Canvas name without the extension.' },
       mermaid: { type: 'string', required: true, description: 'The Mermaid source, code fences allowed.' },
@@ -1153,8 +1294,8 @@ export async function apply(ctx, config) {
       },
       layout: {
         type: 'string',
-        enum: ['flow', 'tree', 'radial', 'timeline', 'matrix'],
-        description: 'Placement strategy; flow (default) follows the Mermaid arrows.',
+        enum: ['flow', 'tree', 'radial', 'timeline', 'matrix', 'sequence', 'er', 'swimlane', 'state', 'class', 'mindmap', 'quadrant', 'gantt', 'funnel', 'pyramid'],
+        description: 'Placement strategy; automatically inferred from the Mermaid diagram type when omitted.',
       },
       columns: { type: 'integer', description: 'Grid width when layout is "matrix".' },
       style: {
@@ -1187,10 +1328,14 @@ export async function apply(ctx, config) {
         mode: args.mode ?? 'replace',
         direction: args.direction ?? parsed.direction,
         style: args.style ?? null,
-        layout: args.layout ?? 'flow',
+        layout: args.layout ?? parsed.layout ?? 'flow',
         ...(args.columns === undefined ? {} : { columns: args.columns }),
+        ...((parsed.phases ?? []).length === 0 ? {} : { phases: parsed.phases }),
+        ...(parsed.quadrants === undefined ? {} : { quadrants: parsed.quadrants }),
+        ...(parsed.xAxis === undefined ? {} : { xAxis: parsed.xAxis }),
+        ...(parsed.yAxis === undefined ? {} : { yAxis: parsed.yAxis }),
         animate: false,
-        title: args.title ?? null,
+        title: args.title ?? parsed.title ?? null,
         nodes: parsed.nodes,
         edges: parsed.edges,
       }, config.applyTimeoutMs, exec?.agent?.session?.id)

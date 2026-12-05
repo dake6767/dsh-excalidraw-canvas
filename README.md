@@ -2,9 +2,11 @@
 
 [English](README.md) | [中文](README.zh.md)
 
-Excalidraw in the DeepSeek Harness right sidebar, plus agent tools that read and
-edit the same canvas you drag by hand. Clicking a `.excalidraw` file — in the
-conversation, or in the right panel's Files tree — opens it here.
+Excalidraw in DeepSeek Harness, plus agent tools that read and edit the same
+canvas you drag by hand. Its home is the **Sketch canvas** entry in the left
+sidebar; a `.excalidraw` file — in the conversation, or in the right panel's
+Files tree — opens the same drawing in the right sidebar. When both are open on
+one document the second view is read-only until you press "Edit here".
 
 ```
 you:  "draw a checkout architecture: web → auth → orders, orders → events → worker"
@@ -86,9 +88,10 @@ profile's own `cordis.patch.yml` can override its config, for example
 
 ```sh
 npm install
-npm run build          # client bundle + host runtime
-npm run check:layout   # layout maths self-check
+npm run build           # client bundle + host runtime
+npm run check:layout    # layout & geometry self-check (all 15 layouts + groups)
 npm run check:selection # selection expansion self-check
+npm run check:mermaid   # Mermaid parser self-check (8 diagram types)
 ```
 
 Then install the directory from DSH: **Plugins → Add plugin**, or point
@@ -124,44 +127,81 @@ shape-meaning table, lines used as structure, and the mandatory
 draw → export → `read_image` → fix loop. The Host registers it as a runtime
 skill, so any agent drawing here gets it.
 
-`excalidraw_draw` takes `style: "clean"` for crisp edges (technical and
-presentation diagrams) or `"handdrawn"` for the sketch line and the handwriting
-typeface; nodes take `fontSize`, so a hero label can be 30 and an annotation 14
-without adding boxes. `layout` picks the placement — `flow` (arrows, default),
-`tree` (org charts), `radial` (mind maps), `timeline` (phases), `matrix`
-(comparison grids with `columns`) — and overlapping boxes are pushed apart before
-the diagram is drawn, while explicit `x`/`y` always win. Arrows attach to shape edges, a cycle routes around the
-outside, and a retry reads best as a terminal node whose label states the action.
+`excalidraw_draw` defaults to the authentic Excalidraw **hand-drawn style**
+(`style: "handdrawn"` or omitted): sketch lines (`roughness: 1`), soft rounded
+cards, warm pastel fills with harmonious coloured borders, centered `title` and
+optional `subtitle`, and the bundled **Excalifont + Xiaolai** handwriting
+typeface (so both Latin and CJK look hand-lettered). Pass `style: "clean"` when
+you want crisp straight lines and sans-serif text. Nodes take `fontSize`, so a
+hero label can be 30 and an annotation 14 without adding boxes.
 
-The method is adapted from the community skill
+`layout` chooses from **15 built-in strategies**:
+
+| `layout` | Use it for | Highlights |
+|---|---|---|
+| `flow` (default) | processes, request paths | ranked layers, edge-attached arrows, outer back-edge lanes |
+| `tree` | org charts, file trees, taxonomies | parent centred over children, tidy sibling rows |
+| `radial` | radial concept maps | root at centre, children on concentric rings |
+| `timeline` | linear milestones, releases | single reading-order axis |
+| `matrix` | comparisons, 2×2/N-col grids | row-major grid sized by widest label (`columns`) |
+| `sequence` | API/protocol interactions | top participants, vertical dashed lifelines, chronological coloured arrows, spanning `note` pills, `phases` frames |
+| `er` | database schemas, data models | entity table cards (`fields` with `PK`/`FK`/`UK` badges & right-aligned types), native crow's foot `cardinality` |
+| `swimlane` | cross-department workflows | contiguous role lanes (`groups`) with left/top headers, cross-lane stage alignment, obstacle-free orthogonal elbows |
+| `state` | order/approval/task lifecycles | solid `start` dot, bullseye `end` ring, state `description` actions, non-overlapping bowed bidirectional arrows |
+| `class` | UML class & interface designs | 3-compartment cards (`stereotype`/`attributes`/`methods`), native UML `relation` arrowheads |
+| `mindmap` | topic breakdown, brainstorming | XMind-style horizontal curved branches (left/right balanced or `LR`), colour-coded by branch, underlined depth-3+ leaves |
+| `quadrant` | priority & positioning matrices | 4 pastel quadrants (`quadrants`), X/Y axes (`xAxis`/`yAxis`), collision-repelled pills |
+| `gantt` | release roadmaps, schedules | left section tracks, date/week ticks + dashed grid, task bars, milestone diamonds, `today` marker, dependency elbows |
+| `funnel` / `pyramid` | conversion funnels, test pyramids | hand-drawn stacked trapezoids (or apex-to-base pyramid) with right-side `description` callouts |
+
+Explicit `x`/`y` always win over automatic placement, and overlapping boxes are
+pushed apart before the diagram is drawn.
+
+The design method is adapted from the community skill
 [coleam00/excalidraw-diagram-skill](https://github.com/coleam00/excalidraw-diagram-skill)
 (re-expressed for these tools; that repository carries no license), and the
 layout ideas for the roadmap come from
 [axtonliu/axton-obsidian-visual-skills](https://github.com/axtonliu/axton-obsidian-visual-skills) (MIT).
 
-## Bands
+## Groups (layers, columns, nested zones & sidebars)
 
-`excalidraw_draw` takes `groups` for the layer-stack diagram people actually
-draw at work: each band is a pale rectangle drawn behind its chips, sized from
-them, labelled at the top-left, and the bands share the widest one's width so the
-stack lines up. Chips inside a band default to white; an arrow can point at
-`group:<id>` to land on the band itself; and the band plus its chips form one
-Excalidraw group, so dragging any of them moves the whole band.
+`excalidraw_draw` takes `groups` for structured architecture and explainer
+diagrams:
+- **Vertical architecture layers (`direction: "TB"`, default)** or **side-by-side
+  columns (`direction: "LR"`)**: pastel rounded containers with centered
+  headings, equalised widths (`TB`) or heights (`LR`), and generous arrow gaps.
+- **2-level nested sub-zones (`parent`)**: place dashed sub-zones inside a
+  parent band (e.g. public/private/data subnets inside a VPC).
+- **Full-height sidebars (`side: "left" | "right"`)**: span a cross-cutting
+  column (e.g. Observability / Security / IAM) beside the main stack.
+- **Harmonious child cards**: chips inside a group without an explicit `color`
+  inherit a clean near-white surface with their container's matching coloured
+  border; arrows can target `<groupId>` or `group:<groupId>`.
 
 ```json
-groups: [{ "id": "ingest", "label": "数据接入层", "color": "tintGreen", "columns": 4,
-           "children": ["g1", "g2", "g3", "g4"] }]
+groups: [
+  { "id": "vpc", "label": "生产环境 VPC", "color": "tintGray" },
+  { "id": "priv", "label": "私有子网", "color": "tintGreen", "parent": "vpc", "children": ["api", "worker"] },
+  { "id": "obs", "label": "可观测 & 安全", "color": "tintTeal", "side": "right", "children": ["prom", "elk"] }
+]
 ```
 
 ## Mermaid input
 
-`excalidraw_mermaid` takes a pasted block and draws it: `flowchart`/`graph` with
-`[]` `()` `(())` `{}` `[(db)]` shapes, `-->` `---` `-.->` links, and `|edge
-label|`. Parsing happens on the Host, so an unsupported diagram type comes back
-as an error naming what it found — `sequenceDiagram`, `classDiagram`,
-`stateDiagram` and `mindmap` need lifelines or constructs this canvas does not
-draw, and are refused rather than mangled. No Mermaid renderer is bundled: that
-would add ~3.4 MiB for a syntax this reader handles in a few hundred lines.
+`excalidraw_mermaid` converts pasted Mermaid diagrams directly into hand-drawn
+Excalidraw scenes on the Host, supporting **8 major Mermaid diagram types**:
+
+- `flowchart` / `graph` — shapes (`[]`, `()`, `(())`, `{}`, `[(db)]`), links (`-->`, `---`, `-.->`), and `|edge labels|`
+- `sequenceDiagram` — `participant`/`actor`, `->>>`/`-->>`/`->`, `Note over/left of/right of`, `rect`/`loop`/`alt`/`opt` phases
+- `erDiagram` — entity attribute blocks (`type name PK/FK/UK`) and crow's foot links (`||--o{`, `||--|{`, `}|..|{`, etc.)
+- `stateDiagram` / `stateDiagram-v2` — `[*]` start/end circles, state aliases, `: description` actions, transitions
+- `classDiagram` — `class` blocks, `<<stereotype>>`, attributes/methods, `<|--`/`<|..`/`*--`/`o--`/`-->`/`..>`
+- `mindmap` — indentation-based topic trees rendered as horizontal curved mindmaps
+- `quadrantChart` — `title`, `x-axis`/`y-axis`, `quadrant-1..4`, and `[x, y]` data points
+- `gantt` — `title`, `section`, `YYYY-MM-DD`, `Xd`/`Xw` durations, `after <id>`, `:done`/`:active`/`:crit`/`:milestone`
+
+Unsupported types (such as `pie` or `journey`) are refused by name with a clear
+error. No heavy Mermaid renderer is bundled (~3.4 MiB saved).
 
 ## Limits
 
@@ -169,7 +209,8 @@ would add ~3.4 MiB for a syntax this reader handles in a few hundred lines.
 - PNG exports render at 2x by default (the panel button and `excalidraw_export`);
   pass `scale: 1–4` for a different multiplier. A 1x PNG is one pixel per scene
   unit, which is why a hand drawing can look soft.
-- Mermaid support is a reader, not the language: no subgraph containers,
-  `classDef` styling, sequence/class/state diagrams.
+- Mermaid support is a lightweight Host reader covering the 8 diagram types
+  above (not full Mermaid styling such as `classDef`, flowchart `subgraph`
+  containers, `pie`, or `journey`).
 - Conflicts are reported, not merged.
 - The package ships Excalidraw's fonts (~16 MB, 209 Xiaolai shards for CJK handwriting): a 14.8 MB tarball buys offline rendering with no network call at draw time.

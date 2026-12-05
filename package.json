@@ -1,6 +1,6 @@
 {
   "name": "dsh-excalidraw-canvas",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Excalidraw canvas in the DSH right sidebar, with agent tools that read and edit the same scene.",
   "license": "MIT",
   "author": {
@@ -61,7 +61,9 @@
       "platform": "web",
       "inject": [
         "@deepseek-ai/dsh-client-ui-sidebar-right",
-        "@deepseek-ai/dsh-client-locale"
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
       ]
     }
   },
@@ -69,7 +71,8 @@
     "build": "node scripts/build.mjs && node scripts/build-host.mjs",
     "check:layout": "node scripts/check-layout.mjs",
     "check:selection": "node scripts/check-selection.mjs",
-    "check:mermaid": "node scripts/check-mermaid.mjs"
+    "check:mermaid": "node scripts/check-mermaid.mjs",
+    "check:hooks": "node scripts/check-hooks.mjs"
   },
   "devDependencies": {
     "@deepseek-ai/dsh-tools": "0.2.2-rc.5",

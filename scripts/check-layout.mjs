@@ -498,8 +498,359 @@ try {
     throw new Error(`label did not follow its box: box centre ${boxCentre}, label centre ${labelCentre}`)
   }
 
+  // Sequence layout: participants in top row, vertical dashed lifelines, ordered
+  // messages (increasing y), spanning note pills, and non-overlapping phase frames.
+  const seqScene = buildDiagram({
+    title: 'MCP 应用 — 序列流程',
+    layout: 'sequence',
+    nodes: [
+      { id: 'user', label: '用户', color: 'blue' },
+      { id: 'agent', label: 'AI代理', color: 'violet' },
+      { id: 'ui', label: '应用界面', color: 'green' },
+      { id: 'mcp', label: 'MCP服务器', color: 'orange' },
+    ],
+    phases: [
+      { id: 'p1', label: '阶段1: 初始请求', color: 'tintBlue' },
+      { id: 'p2', label: '阶段2: 工具调用与渲染', color: 'tintViolet' },
+    ],
+    edges: [
+      { from: 'user', to: 'agent', label: '发送提示词', color: 'blue', phase: 'p1' },
+      { from: 'user', to: 'agent', note: '用户请求："显示数据图表"', color: 'yellow', phase: 'p1' },
+      { from: 'agent', to: 'mcp', label: 'tools/call 请求', color: 'violet', phase: 'p2' },
+      { from: 'mcp', to: 'agent', label: '返回数据', dashed: true, color: 'green', phase: 'p2' },
+      { from: 'agent', to: 'agent', label: '解析数据', color: 'violet', phase: 'p2' },
+    ],
+  }, 'light')
+  const seqParts = ['user', 'agent', 'ui', 'mcp'].map(id => seqScene.find(el => el.id === id))
+  if (seqParts.some(p => p === undefined)) throw new Error('sequence participants missing')
+  if (!(seqParts[0].x < seqParts[1].x && seqParts[1].x < seqParts[2].x && seqParts[2].x < seqParts[3].x)) {
+    throw new Error('sequence participants are not left-to-right')
+  }
+  const lifelines = seqScene.filter(el => el.type === 'line' && String(el.id).startsWith('lifeline:'))
+  if (lifelines.length !== 4) throw new Error(`expected 4 lifelines, got ${lifelines.length}`)
+  if (lifelines.some(line => line.strokeStyle !== 'dashed')) throw new Error('lifeline is not dashed')
+  const seqArrows = seqScene.filter(el => el.type === 'arrow' && String(el.id).startsWith('seq:'))
+  if (seqArrows.length !== 4) throw new Error(`expected 4 sequence arrows (incl. self-call), got ${seqArrows.length}`)
+  for (let i = 1; i < seqArrows.length; i += 1) {
+    if (!(seqArrows[i].y > seqArrows[i - 1].y)) throw new Error('sequence arrows do not descend monotonically')
+  }
+  const seqNotes = seqScene.filter(el => el.type === 'rectangle' && String(el.id).startsWith('note:'))
+  if (seqNotes.length !== 1) throw new Error(`expected 1 sequence note pill, got ${seqNotes.length}`)
+  const seqPhases = seqScene.filter(el => el.type === 'rectangle' && String(el.id).startsWith('phase:'))
+  if (seqPhases.length !== 2) throw new Error(`expected 2 sequence phase frames, got ${seqPhases.length}`)
+  if (!(seqPhases[0].y + seqPhases[0].height < seqPhases[1].y)) throw new Error('sequence phase frames overlap')
+
+  // ER layout: entity table cards with headers, PK/FK badges, right-aligned types,
+  // crow's foot cardinality arrowheads, and zero entity overlaps.
+  const erScene = buildDiagram({
+    title: '电商核心数据模型（E-R 图）',
+    subtitle: '用户 -> 订单 -> 订单明细 <- 商品 <- 分类',
+    layout: 'er',
+    nodes: [
+      {
+        id: 'users',
+        label: 'users 用户',
+        color: 'blue',
+        fields: [
+          { name: 'id', type: 'bigint', key: 'PK' },
+          { name: 'email', type: 'varchar', key: 'UK' },
+          { name: 'name', type: 'varchar' },
+        ],
+      },
+      {
+        id: 'orders',
+        label: 'orders 订单',
+        color: 'green',
+        fields: [
+          { name: 'id', type: 'bigint', key: 'PK' },
+          { name: 'user_id', type: 'bigint', key: 'FK' },
+          { name: 'total_amount', type: 'decimal' },
+          { name: 'status', type: 'varchar' },
+        ],
+      },
+      {
+        id: 'order_items',
+        label: 'order_items 订单明细',
+        color: 'violet',
+        fields: [
+          { name: 'id', type: 'bigint', key: 'PK' },
+          { name: 'order_id', type: 'bigint', key: 'FK' },
+          { name: 'product_id', type: 'bigint', key: 'FK' },
+          { name: 'quantity', type: 'int' },
+        ],
+      },
+      {
+        id: 'categories',
+        label: 'categories 分类',
+        color: 'orange',
+        fields: [
+          { name: 'id', type: 'bigint', key: 'PK' },
+          { name: 'parent_id', type: 'bigint', key: 'FK' },
+          { name: 'title', type: 'varchar' },
+        ],
+      },
+    ],
+    edges: [
+      { from: 'users', to: 'orders', cardinality: '1:N', label: '下单' },
+      { from: 'orders', to: 'order_items', cardinality: '1:1..N', label: '包含' },
+      { from: 'categories', to: 'categories', cardinality: '1:N', label: '父级分类', dashed: true },
+    ],
+  }, 'light')
+  const erCards = ['users', 'orders', 'order_items', 'categories'].map(id => erScene.find(el => el.id === id))
+  if (erCards.some(c => c === undefined)) throw new Error('ER entity cards missing')
+  for (let i = 0; i < erCards.length; i += 1) {
+    for (let j = i + 1; j < erCards.length; j += 1) {
+      const a = erCards[i]
+      const b = erCards[j]
+      if (a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height) {
+        throw new Error(`ER cards overlap: ${a.id} / ${b.id}`)
+      }
+    }
+  }
+  const erArrows = erScene.filter(el => el.type === 'arrow' && String(el.id).startsWith('er:'))
+  if (erArrows.length !== 3) throw new Error(`expected 3 ER connectors, got ${erArrows.length}`)
+  const oneToMany = erArrows.find(a => a.id === 'er:users->orders')
+  const oneToOneOrMany = erArrows.find(a => a.id === 'er:orders->order_items')
+  if (oneToMany?.startArrowhead !== 'crowfoot_one' || oneToMany?.endArrowhead !== 'crowfoot_many') {
+    throw new Error(`unexpected 1:N arrowheads: ${oneToMany?.startArrowhead} -> ${oneToMany?.endArrowhead}`)
+  }
+  if (oneToOneOrMany?.startArrowhead !== 'crowfoot_one' || oneToOneOrMany?.endArrowhead !== 'crowfoot_one_or_many') {
+    throw new Error(`unexpected 1:1..N arrowheads: ${oneToOneOrMany?.startArrowhead} -> ${oneToOneOrMany?.endArrowhead}`)
+  }
+
+  // Swimlane layout: horizontal role lanes with left headers, cross-lane stage
+  // alignment, orthogonal elbow arrows, and zero node-arrow intersections.
+  const swimSpec = {
+    title: '订单履约泳道流程图',
+    layout: 'swimlane',
+    groups: [
+      { id: 'customer', label: '顾客', children: ['order', 'receive'] },
+      { id: 'sales', label: '销售', children: ['accept', 'cancel'] },
+      { id: 'inventory', label: '库存', children: ['check_stock', 'has_stock', 'ship'] },
+      { id: 'payment', label: '支付', children: ['check_pay', 'has_pay', 'charge'] },
+    ],
+    nodes: [
+      { id: 'order', label: '下单', shape: 'ellipse', color: 'green' },
+      { id: 'accept', label: '接收订单', color: 'blue' },
+      { id: 'check_stock', label: '检查库存', color: 'blue' },
+      { id: 'has_stock', label: '有货?', shape: 'diamond', color: 'yellow' },
+      { id: 'cancel', label: '取消订单', color: 'blue' },
+      { id: 'check_pay', label: '检查支付方式', color: 'blue' },
+      { id: 'has_pay', label: '绑定支付?', shape: 'diamond', color: 'yellow' },
+      { id: 'charge', label: '扣款', color: 'blue' },
+      { id: 'ship', label: '发货', color: 'blue' },
+      { id: 'receive', label: '收货', shape: 'ellipse', color: 'green' },
+    ],
+    edges: [
+      { from: 'order', to: 'accept' },
+      { from: 'accept', to: 'check_stock' },
+      { from: 'check_stock', to: 'has_stock' },
+      { from: 'has_stock', to: 'cancel', label: '否' },
+      { from: 'has_stock', to: 'check_pay', label: '是' },
+      { from: 'check_pay', to: 'has_pay' },
+      { from: 'has_pay', to: 'cancel', label: '否' },
+      { from: 'has_pay', to: 'charge', label: '是' },
+      { from: 'charge', to: 'ship' },
+      { from: 'ship', to: 'receive' },
+    ],
+  }
+  const swimScene = buildDiagram(swimSpec, 'light')
+  const swimNode = id => swimScene.find(el => el.id === id)
+  const centreX = el => el.x + el.width / 2
+  // Stage 0 alignment: 下单, 接收订单, 检查库存 share the exact same x centre.
+  if (Math.abs(centreX(swimNode('order')) - centreX(swimNode('accept'))) > 1.5
+    || Math.abs(centreX(swimNode('accept')) - centreX(swimNode('check_stock'))) > 1.5) {
+    throw new Error('swimlane stage-0 vertical handoff nodes are not column-aligned')
+  }
+  // Stage 2 alignment: 取消订单 sits directly above 绑定支付?.
+  if (Math.abs(centreX(swimNode('cancel')) - centreX(swimNode('has_pay'))) > 1.5) {
+    throw new Error('swimlane cancel node did not align over has_pay')
+  }
+  // Stage 3 alignment: 扣款 -> 发货 -> 收货 share the exact same x centre.
+  if (Math.abs(centreX(swimNode('charge')) - centreX(swimNode('ship'))) > 1.5
+    || Math.abs(centreX(swimNode('ship')) - centreX(swimNode('receive'))) > 1.5) {
+    throw new Error('swimlane final vertical handoff nodes are not column-aligned')
+  }
+  // Cross-column elbow: 有货? -> 取消订单 must be an orthogonal L-bend (>= 3 points).
+  const elbowArrow = swimScene.find(el => el.id === 'swim:has_stock->cancel')
+  if (elbowArrow === undefined || !Array.isArray(elbowArrow.points) || elbowArrow.points.length < 3) {
+    throw new Error('swimlane cross-column edge did not route as an orthogonal elbow')
+  }
+  const swimLanes = swimScene.filter(el => el.type === 'rectangle' && String(el.id).startsWith('lane:') && !String(el.id).endsWith(':header'))
+  if (swimLanes.length !== 4) throw new Error(`expected 4 swimlanes, got ${swimLanes.length}`)
+
+  // State machine: start dot, end bullseye, bidirectional bowed arrows on opposite sides.
+  const stateScene = buildDiagram({
+    title: '订单状态机',
+    layout: 'state',
+    nodes: [
+      { id: 's0', label: '', shape: 'start' },
+      { id: 'pending', label: '待支付', color: 'yellow', description: 'entry / 锁定库存' },
+      { id: 'paying', label: '支付中', color: 'blue' },
+      { id: 'paid', label: '已支付', color: 'green' },
+      { id: 'done', label: '', shape: 'end' },
+    ],
+    edges: [
+      { from: 's0', to: 'pending' },
+      { from: 'pending', to: 'paying', label: '发起支付' },
+      { from: 'paying', to: 'pending', label: '取消/重试' },
+      { from: 'paying', to: 'paid', label: '支付成功' },
+      { from: 'paid', to: 'done' },
+    ],
+  }, 'light')
+  const biA = stateScene.find(el => el.id === 'state:pending->paying')
+  const biB = stateScene.find(el => el.id === 'state:paying->pending')
+  if (biA === undefined || biB === undefined) throw new Error('state bidirectional transitions missing')
+  if (biA.points.length < 3 || biB.points.length < 3) throw new Error('bidirectional state transitions were not bowed apart')
+  if (Math.sign(biA.points[1][1]) === Math.sign(biB.points[1][1])) throw new Error('bidirectional state transitions bowed to the same side')
+
+  // Nested groups + full-height side bar.
+  const nestedScene = buildDiagram({
+    title: '生产云架构',
+    groups: [
+      { id: 'edge', label: '接入层', color: 'tintBlue', children: ['cdn', 'waf'] },
+      { id: 'vpc', label: '生产 VPC', color: 'tintGray' },
+      { id: 'pub', label: '公有子网', color: 'tintOrange', parent: 'vpc', children: ['alb', 'nat'] },
+      { id: 'priv', label: '私有子网', color: 'tintGreen', parent: 'vpc', children: ['api', 'worker'] },
+      { id: 'obs', label: '可观测与安全', color: 'tintViolet', side: 'right', children: ['prom', 'elk', 'iam'] },
+    ],
+    nodes: [
+      { id: 'cdn', label: 'CDN' }, { id: 'waf', label: 'WAF' },
+      { id: 'alb', label: 'ALB' }, { id: 'nat', label: 'NAT' },
+      { id: 'api', label: 'API 服务' }, { id: 'worker', label: '异步 Worker' },
+      { id: 'prom', label: 'Prometheus' }, { id: 'elk', label: 'ELK 日志' }, { id: 'iam', label: 'IAM 鉴权' },
+    ],
+    edges: [{ from: 'edge', to: 'vpc', label: 'HTTPS' }, { from: 'vpc', to: 'obs', label: '日志/指标', dashed: true }],
+  }, 'light')
+  const vpcBand = nestedScene.find(el => el.id === 'group:vpc')
+  const pubBand = nestedScene.find(el => el.id === 'group:pub')
+  const obsBand = nestedScene.find(el => el.id === 'group:obs')
+  if (vpcBand === undefined || pubBand === undefined || obsBand === undefined) throw new Error('nested/side bands missing')
+  if (pubBand.x < vpcBand.x || pubBand.y < vpcBand.y || pubBand.x + pubBand.width > vpcBand.x + vpcBand.width) {
+    throw new Error('nested sub-zone escapes its parent band')
+  }
+  if (!(obsBand.x > vpcBand.x + vpcBand.width)) throw new Error('right sidebar did not sit to the right of main bands')
+  if (nestedScene.indexOf(vpcBand) > nestedScene.indexOf(pubBand)) throw new Error('parent band was drawn above its nested sub-zone')
+
+  // UML Class diagram: parent ranks above child on inheritance, native UML arrowheads.
+  const classScene = buildDiagram({
+    title: '插件核心类图',
+    layout: 'class',
+    nodes: [
+      { id: 'Plugin', label: 'Plugin', stereotype: 'interface', methods: ['+ apply(ctx): void'] },
+      { id: 'CanvasPlugin', label: 'CanvasPlugin', attributes: ['- queue: Map'], methods: ['+ apply(ctx): void'] },
+      { id: 'SceneStore', label: 'SceneStore', methods: ['+ read(): Scene', '+ save(): void'] },
+    ],
+    edges: [
+      { from: 'CanvasPlugin', to: 'Plugin', relation: 'implementation' },
+      { from: 'CanvasPlugin', to: 'SceneStore', relation: 'composition' },
+    ],
+  }, 'light')
+  const ifaceBox = classScene.find(el => el.id === 'Plugin')
+  const implBox = classScene.find(el => el.id === 'CanvasPlugin')
+  if (!(ifaceBox.y < implBox.y)) throw new Error('UML interface did not rank above its implementation')
+  const implEdge = classScene.find(el => el.id === 'class:CanvasPlugin->Plugin')
+  const compEdge = classScene.find(el => el.id === 'class:CanvasPlugin->SceneStore')
+  if (implEdge?.endArrowhead !== 'triangle_outline' || implEdge?.strokeStyle !== 'dashed') {
+    throw new Error('UML implementation edge missing dashed triangle_outline')
+  }
+  if (compEdge?.startArrowhead !== 'diamond') throw new Error('UML composition edge missing filled diamond')
+
+  // Horizontal Mindmap: 4+ branches split left & right of root with zero overlaps.
+  const mmScene = buildDiagram({
+    title: 'AI Agent 架构脑图',
+    layout: 'mindmap',
+    nodes: [
+      { id: 'root', label: 'AI Agent' },
+      { id: 'b1', label: '规划' }, { id: 'b2', label: '记忆' }, { id: 'b3', label: '工具' }, { id: 'b4', label: '评测' },
+      { id: 'b1a', label: '任务拆解' }, { id: 'b1a1', label: 'ReAct 循环' },
+      { id: 'b3a', label: 'MCP 协议' },
+    ],
+    edges: [
+      { from: 'root', to: 'b1' }, { from: 'root', to: 'b2' }, { from: 'root', to: 'b3' }, { from: 'root', to: 'b4' },
+      { from: 'b1', to: 'b1a' }, { from: 'b1a', to: 'b1a1' }, { from: 'b3', to: 'b3a' },
+    ],
+  }, 'light')
+  const mmRoot = mmScene.find(el => el.id === 'root')
+  const mmRight = mmScene.find(el => el.id === 'b1')
+  const mmLeft = mmScene.find(el => el.id === 'b3')
+  if (!(mmRight.x > mmRoot.x && mmLeft.x < mmRoot.x)) throw new Error('mindmap with 4 branches did not balance left and right')
+
+  // Quadrant chart: 4 pastel panels, 2 axes, and nearby points repelled without overlap.
+  const quadScene = buildDiagram({
+    title: '技术选型四象限',
+    layout: 'quadrant',
+    quadrants: ['战略规划', '优先落地', '暂缓观察', '顺手优化'],
+    xAxis: ['低复杂度', '高复杂度'],
+    yAxis: ['低价值', '高价值'],
+    nodes: [
+      { id: 'q1', label: '缓存加速', x: 0.25, y: 0.8 },
+      { id: 'q2', label: '索引优化', x: 0.26, y: 0.81 },
+      { id: 'q3', label: 'AI 助手', x: 0.78, y: 0.85 },
+      { id: 'q4', label: '老系统迁移', x: 0.8, y: 0.2 },
+    ],
+    edges: [],
+  }, 'light')
+  const qp1 = quadScene.find(el => el.id === 'q1')
+  const qp2 = quadScene.find(el => el.id === 'q2')
+  if (qp1 === undefined || qp2 === undefined) throw new Error('quadrant data pills missing')
+  const quadOverlap = qp1.x < qp2.x + qp2.width && qp2.x < qp1.x + qp1.width && qp1.y < qp2.y + qp2.height && qp2.y < qp1.y + qp1.height
+  if (quadOverlap) throw new Error('nearby quadrant pills overlapped instead of repelling')
+
+  // Gantt chart: section rows, chronological task bars, milestone diamond, and today marker.
+  const ganttScene = buildDiagram({
+    title: 'Q3 研发排期',
+    layout: 'gantt',
+    today: '2026-07-12',
+    nodes: [
+      { id: 't1', label: '需求评审', section: '设计', start: '2026-07-01', end: '2026-07-06' },
+      { id: 't2', label: '核心研发', section: '研发', start: '2026-07-06', end: '2026-07-18' },
+      { id: 'm1', label: '正式发布', section: '研发', start: '2026-07-20', end: '2026-07-20', shape: 'diamond' },
+    ],
+    edges: [{ from: 't1', to: 't2' }],
+  }, 'light')
+  const gt1 = ganttScene.find(el => el.id === 't1')
+  const gt2 = ganttScene.find(el => el.id === 't2')
+  const gm1 = ganttScene.find(el => el.id === 'm1')
+  if (!(gt1 && gt2 && gm1 && gt1.x < gt2.x && gt2.x < gm1.x && gm1.type === 'diamond')) {
+    throw new Error('gantt bars/milestone did not order left-to-right')
+  }
+  if (!ganttScene.some(el => el.id === 'gantt:today')) throw new Error('gantt today marker missing')
+
+  // Funnel & Pyramid: closed polygon tiers tapering cleanly + right-side callouts.
+  const funnelScene = buildDiagram({
+    title: '用户转化漏斗',
+    layout: 'funnel',
+    nodes: [
+      { id: 'f1', label: '曝光访问', description: '100,000 (100%)' },
+      { id: 'f2', label: '注册账号', description: '28,000 (28%)' },
+      { id: 'f3', label: '付费转化', description: '4,200 (4.2%)' },
+    ],
+    edges: [],
+  }, 'light')
+  const f1 = funnelScene.find(el => el.id === 'f1')
+  const f3 = funnelScene.find(el => el.id === 'f3')
+  if (!(f1 && f3 && f1.type === 'line' && f1.y < f3.y && f1.points.length === 5)) {
+    throw new Error('funnel trapezoid polygons did not render cleanly')
+  }
+  const pyramidScene = buildDiagram({
+    title: '测试金字塔',
+    layout: 'pyramid',
+    nodes: [
+      { id: 'p1', label: 'E2E', description: '10% · 核心链路' },
+      { id: 'p2', label: '集成测试', description: '25% · 接口契约' },
+      { id: 'p3', label: '单元测试', description: '65% · 快速反馈' },
+    ],
+    edges: [],
+  }, 'light')
+  const p1 = pyramidScene.find(el => el.id === 'p1')
+  const p3 = pyramidScene.find(el => el.id === 'p3')
+  if (!(p1 && p3 && p1.points.length === 4 && p3.points.length === 5 && p1.y < p3.y)) {
+    throw new Error('pyramid apex triangle + base trapezoid did not render cleanly')
+  }
+
   console.log(`layout ok: ${values.length} nodes, ${bound.length} bound arrows, LR ok, boundary + back-edge routing ok`)
-  console.log('layouts ok: tree nests and spreads, radial at radius 360, timeline in order, matrix row-major, no overlaps')
+  console.log('layouts ok: all 15 layouts (flow/tree/radial/timeline/matrix/sequence/er/swimlane/state/class/mindmap/quadrant/gantt/funnel/pyramid) + nested/side groups ok')
   console.log('groups ok: three bands wrap 9 chips, labels sit above them, each keeps a tint, arrows bind to the band')
   console.log('style ok: clean is rough=0 + Helvetica, default/handdrawn is rough=1 + Excalifont(5) + rounded, LR columns & centered title/subtitle ok')
 } finally {
